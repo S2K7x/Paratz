@@ -1,6 +1,6 @@
 """Agents.
 
-The architecture (see docs/architecture.md and research/08-fusion-des-projets.md)
+The architecture (see docs/architecture.md and research/08-project-merge.md)
 is a persistent coordinator directing short-lived, single-objective worker
 agents (XBOW-style). v0.1 ships one worker, the MapperAgent, which produces a
 map of the target. Exploitation agents, validators, and consensus land in

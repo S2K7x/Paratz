@@ -5,7 +5,7 @@ Log of decisions taken. Detailed architecture decisions live in `docs/adr/`.
 | # | Date | Decision | Status |
 |---|---|---|---|
 | D1 | 2026-12-03 | Paratz is **open source** and **not commercialized** (by us). | Decided |
-| D2 | 2026-12-03 | **Don't reinvent the wheel**: merge features, architecture and logic from existing projects and optimize them (see `research/08-fusion-des-projets.md`). | Decided |
+| D2 | 2026-12-03 | **Don't reinvent the wheel**: merge features, architecture and logic from existing projects and optimize them (see `research/08-project-merge.md`). | Decided |
 | D3 | 2026-12-03 | Follow a professional development pipeline (`docs/DEVELOPMENT-PLAN.md`). | Decided |
 | D4 | 2026-12-03 | **License: AGPL-3.0-or-later** — the only license that lets us reuse Strix (Apache) + PentAGI (MIT) + Shannon (AGPL) and that blocks a closed SaaS fork. See ADR-0003. | Decided |
 | D5 | 2026-12-03 | **New Python skeleton** that reuses modules/ideas from existing projects (not a fork). See ADR-0001/0002. | Decided |

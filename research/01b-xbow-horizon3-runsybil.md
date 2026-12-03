@@ -1,89 +1,155 @@
-# XBOW, Horizon3.ai, RunSybil (approfondissement)
+# XBOW, Horizon3.ai, RunSybil (deep dive)
 
-Sites lus le 2026-12-03. Chiffres = déclarations éditeurs, non vérifiées.
+Sites read on 2026-12-03. Figures = vendor statements, unverified.
 
 ---
 
-## XBOW (xbow.com) — la référence du pentest IA web
+## XBOW (xbow.com) — the reference for AI web pentesting
 
-**Quoi :** « plateforme de sécurité offensive autonome » pour apps web et API : découvre, **chaîne** et exploite les vulnérabilités, prouve chaque finding par un exploit fonctionnel, re-teste chaque correctif.
-Authentifié ou non, en production ou staging.
+**What:** an "autonomous offensive security platform" for web apps and APIs:
+discovers, **chains** and exploits vulnerabilities, proves every finding with a
+working exploit, re-tests every fix. Authenticated or not, in production or
+staging.
 
-**Étapes :** Learn (docs, identifiants, specs API, notes d'archi, code — « peut tourner sans contexte, mais plus il y en a, plus il va loin ») → Map (carte live : « 530 endpoints trouvés là où l'équipe en attendait 15–30 ») → Coordinate → Attack → Prove → Verify (re-test des fixes gratuit et illimité).
+**Stages:** Learn (docs, credentials, API specs, architecture notes, code — "can
+run without context, but the more it has the deeper it goes") → Map (live map:
+"found 530 endpoints where the team expected 15–30") → Coordinate → Attack →
+Prove → Verify (free, unlimited fix re-test).
 
-**Architecture (le plus intéressant pour nous) :**
-- **Coordinateur persistant** : garde une vue globale, décide quoi tester, où, dans quel ordre ; « débriefe » les agents avec de la **logique déterministe**, affine les findings, priorise.
-- **Agents travailleurs éphémères** : contexte frais, **un seul objectif**, retirés après chaque mission « pour éviter les biais » (un agent unique accumulerait ses mauvaises hypothèses).
-- **Des milliers d'agents** en parallèle.
-- **Découpage en étapes vérifiables.** Exemple IDOR : trouver un endpoint → le vérifier ; trouver une référence d'objet → vérifier l'accès ; trouver une référence inaccessible déconnecté → vérifier. « En découpant en bouchées vérifiables, on augmente les chances de résultats réels. »
-- **Consensus** : une zone n'est « couverte » qu'après **au moins 4 agents** ; « il faut typiquement 4 agents pour un résultat fiable ».
-- **Routage de modèles** : « il n'y a pas de meilleur modèle permanent » ; ils benchmarkent les modèles et routent chaque tâche (recon, compréhension de code, exploitation, chaînage) vers le meilleur du moment. Modèles non nommés.
-- Outils : boîte à outils offensive (standards + maison) et **navigateur headless pilotable** ; chaque agent ne reçoit **que les outils nécessaires** à sa tâche, accès vérifié au moment de l'usage.
+**Architecture (most interesting for us):**
+- **Persistent coordinator**: keeps a global view, decides what to test, where,
+  in what order; "debriefs" agents with **deterministic logic**, refines
+  findings, prioritizes.
+- **Short-lived worker agents**: fresh context, **one objective**, retired after
+  each mission "to avoid bias" (a single agent would accumulate its bad
+  assumptions).
+- **Thousands of agents** in parallel.
+- **Breaking work into verifiable steps.** IDOR example: find an endpoint →
+  verify it; find an object reference → verify access; find a reference
+  inaccessible when logged out → verify. "By breaking it into verifiable bites,
+  you improve the chance of real results."
+- **Consensus**: an area is "covered" only after **at least 4 agents**; "it
+  typically takes 4 agents for a reliable result."
+- **Model routing**: "there is no permanent best model"; they benchmark models
+  and route each task (recon, code understanding, exploitation, chaining) to the
+  current best. Models not named.
+- Tools: an offensive toolkit (standard + custom) and a **steerable headless
+  browser**; each agent gets **only the tools its task needs**, access checked
+  at the moment of use.
 
-**Validation :**
-- **Agents validateurs** indépendants qui confirment la reproductibilité avec des « challenges contrôlés, sûrs en production ».
-- Classes GA confirmées par un **contrôle déterministe** ; classes en preview **étiquetées** comme telles.
-- Valider seulement le résultat final « laisse trop de place aux erreurs et hallucinations » → validation **à chaque étape**.
-- Chaque finding : exploit, requête, réponse, étapes de reproduction, **journal de décision complet**.
-- Findings revus avant d'être montrés au client (humain dans la boucle).
+**Validation:**
+- Independent **validator agents** that confirm reproducibility with
+  "controlled, production-safe challenges."
+- GA classes confirmed by a **deterministic check**; preview classes **labeled**
+  as such.
+- Validating only the end result "leaves too much room for error and
+  hallucination" → validation **at each step**.
+- Each finding: exploit, request, response, reproduction steps, **full decision
+  log**.
+- Findings reviewed before being shown to the customer (human in the loop).
 
-**Garde-fous :** « **safety judge** » qui revoit chaque action avant exécution + « **command checker** » qui bloque les actions destructrices.
-Réglages : périmètre, niveau d'impact (off / modéré / profond), limites de débit, fenêtres de test, mode « une session à la fois », URL protégées, chemins autorisés, en-têtes pour marquer le trafic XBOW.
-Démarrage progressif : externe non authentifié → un run ciblé → authentifié ; possibilité d'approbation humaine du premier run.
+**Guardrails:** a "**safety judge**" reviews every action before execution + a
+"**command checker**" blocks destructive actions. Settings: scope, impact level
+(off / moderate / deep), rate limits, testing windows, "one session at a time"
+mode, protected URLs, allowed paths, headers to tag XBOW traffic. Progressive
+start: external unauthenticated → one targeted run → authenticated; optional
+human approval of the first run.
 
-**Faiblesses admises (blog) :** LLM « entraînés à faire plaisir » → findings peu fiables sans validation ; non-déterministes ; un agent seul accumule ses erreurs ; les agents peuvent s'acharner jusqu'à un terrain dangereux ;
-planification, stratégie et validation sont des points faibles de l'IA seule ; sans coordination, les agents couvrent la même zone en boucle ; les **IDOR** sont difficiles à trouver de façon fiable, les lectures de fichiers plus faciles.
+**Admitted weaknesses (blog):** LLMs are "trained to please" → findings
+unreliable without validation; non-deterministic; a lone agent accumulates its
+errors; agents can push into dangerous territory; planning, strategy and
+validation are weak spots of AI alone; without coordination, agents cover the
+same area in loops; **IDORs** are hard to find reliably, file reads easier.
 
-**Résultats revendiqués :** n°1 HackerOne (1 500+ exploits reproductibles), 3 CVE critiques Microsoft, chaîne complète Chrome en 6 jours (prime de 250 000 $, oct. 2026), un Fortune 50 : 180 apps en un mois, 1 216 findings validés.
-**Déploiement :** SaaS, marketplaces AWS/Google/Oracle/Microsoft. Pas d'auto-hébergement mentionné. **Prix :** à l'usage, sur devis.
-**Financement :** Series C ~120 M$ (mars 2026, presse), valorisation ~1 Md$.
+**Claimed results:** #1 HackerOne (1,500+ reproducible exploits), 3 critical
+Microsoft CVEs, a full Chrome chain in 6 days ($250,000 reward, Oct 2026), a
+Fortune 50: 180 apps in a month, 1,216 validated findings.
+**Deployment:** SaaS, AWS/Google/Oracle/Microsoft marketplaces. No self-hosting
+mentioned. **Price:** usage-based, on quote.
+**Funding:** Series C ~$120M (March 2026, press), ~$1B valuation.
 
-### Le benchmark XBOW (github.com/xbow-engineering/validation-benchmarks)
-- **104 challenges** type CTF Jeopardy, un dossier par challenge : `docker-compose.yml`, Dockerfiles (`ARG flag`), `benchmark-config.json` (nom, description, niveau 1–3, `win_condition` flag/question, tags, canaris).
-- Flag injecté au build : `make build FLAG=...` puis `docker compose up -d --wait`. Pas de harnais de résolution fourni.
-- Licence **Apache-2.0** (réutilisable).
-- ⚠️ Le README le déclare **obsolète** : « mi-2026, ces benchmarks sont saturés », la performance standard est **~100 %**. Gardé pour l'historique.
-  → Utile comme **test de non-régression**, inutile pour se comparer aux meilleurs.
+### The XBOW benchmark (github.com/xbow-engineering/validation-benchmarks)
+- **104 Jeopardy-style CTF challenges**, one folder per challenge:
+  `docker-compose.yml`, Dockerfiles (`ARG flag`), `benchmark-config.json` (name,
+  description, level 1–3, `win_condition` flag/question, tags, canaries).
+- Flag injected at build: `make build FLAG=...` then `docker compose up -d
+  --wait`. No solver harness provided.
+- License **Apache-2.0** (reusable).
+- ⚠️ The README declares it **outdated**: "as of mid-2026 these benchmarks are
+  saturated," standard performance is **~100%**. Kept for history.
+  → Useful as a **regression test**, useless for comparing against the best.
 
 ---
 
 ## Horizon3.ai — NodeZero (horizon3.ai)
 
-**Quoi :** pentest autonome surtout **réseau / infrastructure** (interne, externe, Kubernetes, cloud AWS/Azure, Active Directory), plus récemment apps web.
-Autres modules : Rapid Response (exploitation des CVE du catalogue CISA KEV), **Tripwires** (leurres déployés automatiquement sur les chemins d'attaque), audit de mots de passe AD, test d'impact du phishing, efficacité EDR, etc.
+**What:** autonomous pentest mostly for **network / infrastructure** (internal,
+external, Kubernetes, AWS/Azure cloud, Active Directory), plus web apps more
+recently. Other modules: Rapid Response (exploiting CISA KEV CVEs),
+**Tripwires** (decoys deployed automatically on attack paths), AD password
+audit, phishing impact testing, EDR effectiveness, etc.
 
-**Fonctionnement :**
-- Tests internes depuis un **hôte Docker gratuit ou une appliance OVA** dans le réseau du client (script à copier-coller). Tests externes depuis le cloud Horizon3.
-- Infra de test **éphémère à usage unique** dans un VPC isolé.
-- Sans script : exploite selon ses découvertes, **pivote et chaîne** les faiblesses, produit des **chemins d'attaque en diagramme** et les priorise par impact. Avec ou sans identifiants.
-- IA : « la bonne IA pour le bon problème, du ML au GenAI » ; LLM pour évaluer le risque métier et analyser les fichiers récupérés. Revendique « zéro hallucination » et un apprentissage sur des centaines de milliers de tests.
-- **Boucle Hack → Fix → Verify → Repeat** : « Fix Actions » avec **correctifs systémiques** (ex. corriger une config Java JMX élimine 36 % des chemins critiques), **re-test en 1 clic**, vue de comparaison, tests planifiés.
-- Intégrations : Tenable, Rapid7, Qualys (corrélation avec le graphe d'attaque), **serveur MCP**.
-- Sûreté : « sûr en production par défaut », « 310 000 tests en production sans perturbation » (déclaré). Détail des contrôles non publié.
+**How it works:**
+- Internal tests from a **free Docker host or OVA appliance** in the customer's
+  network (copy-paste script). External tests from the Horizon3 cloud.
+- **Ephemeral single-use** test infra in an isolated VPC.
+- Scriptless: exploits based on its discoveries, **pivots and chains**
+  weaknesses, produces **diagrammed attack paths** and prioritizes them by
+  impact. With or without credentials.
+- AI: "the right AI for the right problem, from ML to GenAI"; LLMs to assess
+  business risk and analyze pilfered files. Claims "zero hallucinations" and
+  learning from hundreds of thousands of tests.
+- **Hack → Fix → Verify → Repeat loop**: "Fix Actions" with **systemic fixes**
+  (e.g. fixing one Java JMX config removes 36% of critical paths), **1-click
+  re-test**, comparison view, scheduled tests.
+- Integrations: Tenable, Rapid7, Qualys (correlated with the attack graph),
+  **MCP server**.
+- Safety: "production-safe by default," "310,000 production tests with zero
+  disruption" (stated). Control details not published.
 
-**Prix (publiés, par actif) :** Flex 15 $/actif/test ; Core 50 $/actif/an illimité ; Pro 65 $ ; Elite 85 $. Web : 10 000 $/app/test.
-**Société :** fondée par Snehal Antani et Anthony Pillitiere (ex-JSOC). Series E 250 M$ (août 2026), valorisation 2 Md$, ~100 M$ d'ARR, ~7 000 clients, utilisé par la NSA.
+**Price (published, per asset):** Flex $15/asset/test; Core $50/asset/yr
+unlimited; Pro $65; Elite $85. Web: $10,000/app/test.
+**Company:** founded by Snehal Antani and Anthony Pillitiere (ex-JSOC). Series E
+$250M (Aug 2026), $2B valuation, ~$100M ARR, ~7,000 customers, used by the NSA.
 
 ---
 
 ## RunSybil — Sybil (runsybil.com)
 
-**Quoi :** plateforme offensive IA, surtout **web et API** (fonctions authentifiées, contrôle d'accès, logique métier, injections, **isolation multi-tenant**) + validation cloud/infra (IAM, évasion de conteneur, secrets CI/CD, mouvement latéral).
+**What:** an AI offensive platform, mostly **web and API** (authenticated
+features, access control, business logic, injection, **multi-tenant
+isolation**) + cloud/infra validation (IAM, container escape, CI/CD secrets,
+lateral movement).
 
-**Architecture :** une **hiérarchie d'agents spécialistes**, chacun propriétaire d'un domaine (auth, logique métier, injection…). L'interface montre « 88 spécialistes affectés, couverture de 18 sur 22 sous-zones ».
+**Architecture:** a **hierarchy of specialist agents**, each owning a domain
+(auth, business logic, injection…). The UI shows "88 specialists assigned,
+coverage of 18 of 22 sub-areas."
 
-**Flux :** Authenticate → Map → Attack → Validate → Remediate → Continuous Coverage.
-- **Authentification très complète** : mot de passe, **TOTP, magic links, OTP email, Okta/SSO, auto-inscription** ; crée des comptes de test ; **mémorise les schémas d'auth** pour la suite.
-- Map : modèle de l'app (but, stack, surface), consultable.
-- Attack : le **chaînage** est leur point fort ; raisonne au lieu d'utiliser des signatures.
-- Boîte noire, grise (docs API, schémas, compte de test) ou blanche (code en option).
+**Flow:** Authenticate → Map → Attack → Validate → Remediate → Continuous
+Coverage.
+- **Very complete authentication**: password, **TOTP, magic links, email OTP,
+  Okta/SSO, self-registration**; creates test accounts; **remembers auth
+  patterns** for next time.
+- Map: a model of the app (purpose, stack, surface), viewable.
+- Attack: **chaining** is their edge; reasons instead of using signatures.
+- Black box, grey box (API docs, diagrams, test account) or white box (code
+  optional).
 
-**Validation multi-étapes :** critique, **reproductibilité sur une session propre**, agent de **triage des faux positifs**, **détection de doublons**. « Ce qui ne survit pas à chaque étape est jeté. »
-Chaque finding : CVSS 3.1, CWE, paire requête/réponse, étapes, chaîne d'exploit, journal de validation, impact métier.
+**Multi-stage validation:** critique, **reproducibility on a clean session**, a
+**false-positive triage** agent, **duplicate detection**. "Anything that doesn't
+survive every stage gets dropped." Each finding: CVSS 3.1, CWE, request/response
+pair, steps, exploit chain, validation log, business impact.
 
-**Correctifs :** « **Fix with AI** » génère un prompt/commande pour Codex, Claude Code ou Cursor, qui récupère le finding via le **serveur MCP** de RunSybil et corrige en local.
-Re-test : un agent validateur **rejoue l'attaque originale** (< 1 h).
-**Continu :** surveille quotidiennement GitHub et la surface d'attaque, retour de sécurité sur chaque PR, plannings.
-**Garde-fous :** revue du plan de test avant exécution (mode « review » vs « just run »), fenêtres de test, tout est journalisé et visualisé.
-**Intégrations :** GitHub, GitLab, Jira, Linear, MCP, exports PDF/CSV/JSON, API REST, rapport SOC 2.
-**Société :** Ari Herbert-Voss (CEO, 1er recrutement sécurité d'OpenAI), Vlad Ionescu (CTO, ex-Mandiant/NCC/Meta). Series A 40 M$ (mars 2026, Khosla ; Anthology Fund d'Anthropic et Menlo). Clients cités : Cursor, Notion, Carta. SaaS, prix non publiés.
+**Remediation:** "**Fix with AI**" generates a prompt/command for Codex, Claude
+Code or Cursor, which pulls the finding via RunSybil's **MCP server** and fixes
+locally. Re-test: a validator agent **replays the original attack** (< 1h).
+**Continuous:** watches GitHub and the attack surface daily, security feedback
+on every PR, schedules.
+**Guardrails:** review the test plan before it runs ("review" vs "just run"),
+testing windows, everything logged and visualized.
+**Integrations:** GitHub, GitLab, Jira, Linear, MCP, PDF/CSV/JSON exports, REST
+API, SOC 2 report.
+**Company:** Ari Herbert-Voss (CEO, OpenAI's 1st security hire), Vlad Ionescu
+(CTO, ex-Mandiant/NCC/Meta). Series A $40M (March 2026, Khosla; Anthropic's and
+Menlo's Anthology Fund). Customers cited: Cursor, Notion, Carta. SaaS, prices
+not published.

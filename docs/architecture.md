@@ -2,8 +2,8 @@
 
 This is the target design. v0.1 implements the spine (coordinator, one worker,
 scope, validation gate, reporting) with safe stubs; later versions fill it in.
-Rationale and sources are in `research/03-architecture-et-techniques.md` and
-`research/08-fusion-des-projets.md`.
+Rationale and sources are in `research/03-architecture-and-techniques.md` and
+`research/08-project-merge.md`.
 
 ## Shape
 

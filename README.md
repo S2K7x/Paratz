@@ -43,8 +43,8 @@ Paratz refuses to run without a rules-of-engagement file and enforces its scope
 
 The `research/` folder holds the market and open-source study Paratz is based on
 (competitors, open-source projects, architectures, validation techniques,
-market, legal, and the merge matrix). These notes are currently in **French**
-(written before the switch to English) and are pending translation.
+market, legal, and the merge matrix). Start with
+[`research/00-summary.md`](research/00-summary.md).
 
 ## Code layout
 

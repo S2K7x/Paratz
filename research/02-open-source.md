@@ -1,80 +1,128 @@
-# Projets open source
+# Open-source projects
 
-Lus le 2026-12-03. Étoiles GitHub au moment de la lecture.
+Read on 2026-12-03. GitHub stars at time of reading.
 
 | | Strix | PentAGI | Shannon |
 |---|---|---|---|
-| Licence | Apache-2.0 | MIT (+ cloud/entreprise sous licence) | **AGPL-3.0** (licence commerciale dispo) |
-| Étoiles | ~78,9k | ~35,6k | ~52,6k |
-| Langage | Python | Go + React/TS | TypeScript / Node 22 |
-| Cible | Code, apps, API, domaines, IP | Pentest général (réseau + web) | Apps web / API, **boîte blanche** |
-| Validation | PoC fonctionnel exigé | Consigne méthodo seulement | Porte stricte « no exploit, no report » |
-| Mémoire | Non documentée | pgvector + Graphiti/Neo4j (optionnel) | Non documentée |
-| CI | GitHub Action | Non | GitHub Action + GitLab CI, SARIF |
+| License | Apache-2.0 | MIT (+ cloud/enterprise licensed) | **AGPL-3.0** (commercial license available) |
+| Stars | ~78.9k | ~35.6k | ~52.6k |
+| Language | Python | Go + React/TS | TypeScript / Node 22 |
+| Target | Code, apps, APIs, domains, IPs | General pentest (network + web) | Web apps / APIs, **white box** |
+| Validation | Working PoC required | Methodology guidance only | Strict "no exploit, no report" gate |
+| Memory | Not documented | pgvector + Graphiti/Neo4j (optional) | Not documented |
+| CI | GitHub Action | No | GitHub Action + GitLab CI, SARIF |
 
 ---
 
 ## Strix (github.com/usestrix/strix, strix.ai)
 
-- **Architecture :** « Graph of Agents » — agents spécialisés (recon, exploitation, post-exploitation) qui partagent leurs découvertes et chaînent les vulnérabilités, en parallèle.
-- **LLM :** n'importe quel fournisseur via chaîne de type LiteLLM (`STRIX_LLM`) : OpenAI, Anthropic, Google, Bedrock, Azure, DeepSeek, Kimi, OpenRouter, local (Ollama, LM Studio). Connexion possible avec un abonnement ChatGPT. **Modèle recommandé : GLM-5.3 (Z.ai)**.
-- **Sandbox :** Docker obligatoire (image sandbox tirée au 1er lancement). Résultats dans `strix_runs/`.
-- **Outils :** proxy HTTP **Caido**, navigateur automatisé (Playwright), shell, runtime Python pour écrire des PoC, recon/OSINT, SAST+DAST, base de connaissances CVSS/OWASP, **Nuclei**. Serveurs MCP ajoutables.
-- **Entrées :** dossier local, repo GitHub, URL, OpenAPI/Swagger, collections Postman, credentials (grey-box).
-- **CI :** mode headless `-n` (code de sortie ≠ 0 si vuln) ; exemple de GitHub Action sur PR en `--scan-mode quick` limité aux fichiers modifiés.
-- **Skills** installables pour Claude Code / Cursor / Codex (`npx skills add usestrix/strix`).
-- **Commercial :** OSS gratuit ; Pro 29 $/dev/mois (50 revues de PR incluses, 1 $ ensuite) ; pentest « rightsized » 100–400 $ ; Entreprise (VPC/on-prem, BYOK, SSO).
-- Attention : montage en écriture du dossier local (risque noté par un comparatif).
+- **Architecture:** a "Graph of Agents" — specialist agents (recon,
+  exploitation, post-exploitation) that share discoveries and chain
+  vulnerabilities, in parallel.
+- **LLM:** any provider via a LiteLLM-style string (`STRIX_LLM`): OpenAI,
+  Anthropic, Google, Bedrock, Azure, DeepSeek, Kimi, OpenRouter, local (Ollama,
+  LM Studio). Sign-in with a ChatGPT subscription possible. **Recommended model:
+  GLM-5.3 (Z.ai)**.
+- **Sandbox:** Docker required (sandbox image pulled on first run). Results in
+  `strix_runs/`.
+- **Tools:** **Caido** HTTP proxy, automated browser (Playwright), shell, Python
+  runtime to write PoCs, recon/OSINT, SAST+DAST, CVSS/OWASP knowledge base,
+  **Nuclei**. MCP servers attachable.
+- **Inputs:** local directory, GitHub repo, URL, OpenAPI/Swagger, Postman
+  collections, credentials (grey box).
+- **CI:** headless mode `-n` (exit code ≠ 0 if vuln); example GitHub Action on
+  PR in `--scan-mode quick` scoped to changed files.
+- **Skills** installable for Claude Code / Cursor / Codex
+  (`npx skills add usestrix/strix`).
+- **Commercial:** free OSS; Pro $29/dev/mo (50 PR reviews included, $1 after);
+  "rightsized" pentest $100–400; Enterprise (VPC/on-prem, BYOK, SSO).
+- Caveat: writable mount of the local directory (risk noted by a comparison).
 
 ## PentAGI (github.com/vxcontrol/pentagi)
 
-- **Quoi :** système multi-agents **auto-hébergé** ; l'utilisateur décrit une cible et un objectif, les agents planifient et lancent 20+ outils (**nmap, Metasploit, sqlmap**…) dans un sandbox Docker.
-- **Stack :** backend Go (REST + GraphQL), frontend React/TS, **PostgreSQL + pgvector**, Redis, file de tâches async, Graphiti/Neo4j optionnel.
-- **Rôles d'agents :** generator, refiner, adviser (mentor/planificateur), coder, installer, pentester, searcher, enricher, reflector, memorist, reporter, planner…
-- **Mémoire :** long terme (vecteurs), de travail, épisodique, base de connaissances, résumé de chaîne pour le contexte.
-- **Supervision (bêta) :** monitoring d'exécution (un mentor intervient en cas de boucle) + planification de tâches (3–7 étapes) ; annoncé « qualité ×2 » mais tokens/temps ×2–3. Limites dures d'appels d'outils (100 / 20).
-- **Sandbox :** conteneurs Docker isolés ; en prod, nœud worker séparé avec Docker-in-Docker sur TLS. Le README **avertit** que monter le socket Docker donne un accès hôte. Conteneur scraper = navigateur isolé.
-- **Recherche web :** DuckDuckGo, Google CSE, Tavily, Firecrawl, Perplexity, **Sploitus**, SearXNG.
-- **LLM :** 10+ fournisseurs (OpenAI, Anthropic, Gemini, Bedrock, Ollama, DeepSeek, GLM, Kimi, Qwen, Mistral, Grok, vLLM…).
-- **Observabilité :** Langfuse, OpenTelemetry, Grafana, VictoriaMetrics, Jaeger, Loki.
-- **Rapports :** web, Markdown, PDF.
-- **Limites :** pas de porte de validation PoC stricte ; pas d'intégration CI/repo.
-- ⚠️ Google GTIG/Mandiant (30/10/2026, cité via Stingrai) a observé PentAGI utilisé dans de **vraies intrusions** — rappel du caractère dual-use.
+- **What:** a **self-hosted** multi-agent system; the user describes a target
+  and goal, the agents plan and run 20+ tools (**nmap, Metasploit, sqlmap**…) in
+  a Docker sandbox.
+- **Stack:** Go backend (REST + GraphQL), React/TS frontend, **PostgreSQL +
+  pgvector**, Redis, async task queue, optional Graphiti/Neo4j.
+- **Agent roles:** generator, refiner, adviser (mentor/planner), coder,
+  installer, pentester, searcher, enricher, reflector, memorist, reporter,
+  planner…
+- **Memory:** long-term (vectors), working, episodic, knowledge base, chain
+  summarization for context.
+- **Supervision (beta):** execution monitoring (a mentor intervenes on loops) +
+  task planning (3–7 steps); claimed "2× quality" but 2–3× tokens/time. Hard
+  tool-call limits (100 / 20).
+- **Sandbox:** isolated Docker containers; in production, a separate worker node
+  with Docker-in-Docker over TLS. The README **warns** that mounting the Docker
+  socket grants host access. A scraper container = isolated browser.
+- **Web search:** DuckDuckGo, Google CSE, Tavily, Firecrawl, Perplexity,
+  **Sploitus**, SearXNG.
+- **LLM:** 10+ providers (OpenAI, Anthropic, Gemini, Bedrock, Ollama, DeepSeek,
+  GLM, Kimi, Qwen, Mistral, Grok, vLLM…).
+- **Observability:** Langfuse, OpenTelemetry, Grafana, VictoriaMetrics, Jaeger,
+  Loki.
+- **Reports:** web, Markdown, PDF.
+- **Limits:** no strict PoC validation gate; no CI/repo integration.
+- ⚠️ Google GTIG/Mandiant (2026-10-30, cited via Stingrai) observed PentAGI used
+  in **real intrusions** — a reminder of the dual-use nature.
 
 ## Shannon (github.com/KeygraphHQ/shannon) — Keygraph
 
-*La page shannon-ai.com/pentest-ai a renvoyé une erreur 403 ; infos tirées du README GitHub.*
+*The shannon-ai.com/pentest-ai page returned HTTP 403; details taken from the
+GitHub README.*
 
-- **Quoi :** pentester IA autonome pour apps web et API, **lit le code source** puis attaque l'app en cours d'exécution. Devise : **« No exploit, no report. »**
-- **Pipeline en 6 étapes :**
-  1. Recon + analyse de vulnérabilités sur l'app live, reliée au code (agents Injection, XSS, SSRF, Authn, Authz)
-  2. Analyse de code agentique (architecture, frontières de confiance, flux de données)
-  3. **Réconciliation** : fusion/dédup des deux flux de candidats → file d'exploitation
-  4. Agents d'exploitation (vrais PoC)
-  5. **Validation** : tout candidat non démontré est jeté
-  6. Rapport PDF / Markdown / JSON / **SARIF 2.1.0**
-- **Sandbox :** conteneur Docker éphémère par scan, repo monté en **lecture seule**, workspaces reprenables.
-- **LLM :** Anthropic, OpenAI, Bedrock, + tout fournisseur via le harnais « Pi », local (Ollama, vLLM). Note : xAI non supporté (modèles qui refusent les tâches cyber) ; Anthropic/OpenAI ont des garde-fous cyber qui peuvent interrompre un scan.
-- **Outils :** automatisation navigateur (Playwright CLI), outils CLI.
-- **Périmètre volontairement étroit :** 5 classes (authn, authz, injection, XSS, SSRF) ; pas de findings de dépendances/config.
-- **Tests authentifiés :** login, TOTP, auth par email, règles d'engagement.
-- **CI :** GitHub Action (`fail-on-severity`, upload SARIF vers code scanning), composant GitLab CI. La porte de sévérité ne compte que les findings `status: exploited`.
-- **Durée :** ~1–1,5 h par run complet. « Ne pas lancer en production. »
-- **Commercial :** Pro 50 $/dev/mois (boîte noire, SCA, secrets, PR de fix, Jira, SSO) ; Entreprise self-hosted/air-gapped ; gratuit pour associations et startups ≤ 20 devs.
-- **Benchmark (auto-déclaré) :** 96,15 % (100/104) sur une variante boîte blanche sans indices du benchmark XBOW (non comparable aux ~85 % boîte noire de XBOW).
+- **What:** an autonomous AI pentester for web apps and APIs that **reads the
+  source code** then attacks the running app. Motto: **"No exploit, no
+  report."**
+- **6-stage pipeline:**
+  1. Recon + vulnerability analysis on the live app, tied to the code (Injection,
+     XSS, SSRF, Authn, Authz agents)
+  2. Agentic code analysis (architecture, trust boundaries, data flows)
+  3. **Reconciliation**: merge/dedup the two candidate streams → exploitation
+     queue
+  4. Exploitation agents (real PoCs)
+  5. **Validation**: every candidate not demonstrated is dropped
+  6. Report: PDF / Markdown / JSON / **SARIF 2.1.0**
+- **Sandbox:** ephemeral Docker container per scan, repo mounted **read-only**,
+  resumable workspaces.
+- **LLM:** Anthropic, OpenAI, Bedrock, + any provider via the "Pi" harness, local
+  (Ollama, vLLM). Note: xAI unsupported (models refusing cyber tasks);
+  Anthropic/OpenAI have cyber safeguards that can interrupt a scan.
+- **Tools:** browser automation (Playwright CLI), CLI tools.
+- **Deliberately narrow scope:** 5 classes (authn, authz, injection, XSS, SSRF);
+  no dependency/config findings.
+- **Authenticated testing:** login, TOTP, email auth, rules of engagement.
+- **CI:** GitHub Action (`fail-on-severity`, SARIF upload to code scanning),
+  GitLab CI component. The severity gate counts only `status: exploited`
+  findings.
+- **Duration:** ~1–1.5h per full run. "Do not run against production."
+- **Commercial:** Pro $50/dev/mo (black box, SCA, secrets, fix PRs, Jira, SSO);
+  Enterprise self-hosted/air-gapped; free for nonprofits and startups ≤ 20 devs.
+- **Benchmark (self-reported):** 96.15% (100/104) on a hint-free white-box
+  variant of the XBOW benchmark (not comparable to XBOW's ~85% black box).
 
 ---
 
-## Autres projets OSS repérés (non approfondis)
+## Other OSS projects spotted (not deep-dived)
 
-- **PentestGPT** (GreyDGL) — assistant interactif, humain dans la boucle, bon pour CTF / apprentissage.
-- **CAI** (aliasrobotics) — framework pour construire des agents cyber, 300+ backends de modèles, traçage Phoenix, méta-benchmark CAIBench.
-- **Cairn** (oritera) — moteur de recherche orienté but sur un **tableau noir** de faits/intentions ; les workers sont Claude Code / Codex / Pi ; 54/54 au hackathon Tencent Cloud.
-- **HexStrike AI** — serveur **MCP** exposant 150+ outils de sécurité (plomberie, pas un agent).
-- **VulnBot** — planificateur/exécutant avec Penetration Task Graph.
-- **CHECKMATE** — le LLM écrit du **PDDL** pour un planificateur classique (+20 % vs agent natif).
-- **D-CIPHER** — essaim avec auto-prompteur qui réécrit les instructions des autres agents.
-- **VulnHuntr** — traçage de chaînes d'appels entrée → sortie (atteignabilité).
-- **Big Sleep** (Google) — vérification sous débogueur + AddressSanitizer, principe « make verification perfect ».
-- Autres : Zen-AI-Pentest, BlacksmithAI, Pentest Swarm AI, AutoPentest-AI, Raptor, HackSynth, hackingBuddyGPT, NeuroSploit…
-- Recensement de mars 2026 : ~70 agents offensifs open source.
+- **PentestGPT** (GreyDGL) — interactive assistant, human in the loop, good for
+  CTF / learning.
+- **CAI** (aliasrobotics) — a framework to build cyber agents, 300+ model
+  backends, Phoenix tracing, the CAIBench meta-benchmark.
+- **Cairn** (oritera) — a goal-directed search engine over a **blackboard** of
+  facts/intents; workers are Claude Code / Codex / Pi; 54/54 at the Tencent
+  Cloud hackathon.
+- **HexStrike AI** — an **MCP** server exposing 150+ security tools (plumbing,
+  not an agent).
+- **VulnBot** — planner/executor with a Penetration Task Graph.
+- **CHECKMATE** — the LLM writes **PDDL** for a classical planner (+20% vs native
+  agent).
+- **D-CIPHER** — a swarm with an auto-prompter that rewrites other agents'
+  instructions.
+- **VulnHuntr** — traces call chains input → output (reachability).
+- **Big Sleep** (Google) — verification under a debugger + AddressSanitizer,
+  "make verification perfect" principle.
+- Others: Zen-AI-Pentest, BlacksmithAI, Pentest Swarm AI, AutoPentest-AI, Raptor,
+  HackSynth, hackingBuddyGPT, NeuroSploit…
+- March 2026 census: ~70 open-source offensive agents.

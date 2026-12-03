@@ -2,7 +2,7 @@
 
 Thanks for your interest. Paratz is open source (AGPL-3.0) and **not
 commercialized**: it is built by merging the best ideas and code from existing
-projects (see `research/08-fusion-des-projets.md`).
+projects (see `research/08-project-merge.md`).
 
 ## Ground rules
 

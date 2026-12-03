@@ -28,4 +28,4 @@ Template for an entry:
 - Notes: <what was taken, any modifications>
 ```
 
-See `research/08-fusion-des-projets.md` for the licensing analysis.
+See `research/08-project-merge.md` for the licensing analysis.

@@ -7,7 +7,7 @@
 We decided to merge existing projects (Strix, PentAGI, Shannon, Cairn, …) rather
 than reinvent the wheel. We must choose a base: fork one, or build a new
 skeleton that reuses their modules and ideas. Each project has a different
-language, license, and scope (`research/08-fusion-des-projets.md`).
+language, license, and scope (`research/08-project-merge.md`).
 
 ## Decision
 Build a **new, small skeleton** that we own, and reuse existing modules/ideas

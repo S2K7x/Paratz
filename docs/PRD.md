@@ -6,7 +6,7 @@ Status: draft (Phase 3). This defines what Paratz 1.0 should be. It will evolve.
 
 An open-source, non-commercial AI penetration testing tool that **finds, proves,
 and helps fix** web/API vulnerabilities, by merging the best of existing projects
-(see `research/08-fusion-des-projets.md`). Its defining trait, like the best
+(see `research/08-project-merge.md`). Its defining trait, like the best
 tools on the market, is **trust**: it only reports what it has proven with a
 reproducible proof of concept.
 

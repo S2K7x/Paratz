@@ -11,7 +11,7 @@ dependencies = []
 
 [project.optional-dependencies]
 # Runtime integrations are optional so the core stays dependency-light and
-# runnable offline. Installed as needed per phase (see PLAN-DE-DEVELOPPEMENT.md).
+# runnable offline. Installed as needed per phase (see docs/DEVELOPMENT-PLAN.md).
 llm = ["litellm>=1.0"]
 yaml = ["pyyaml>=6.0"]
 dev = ["pytest>=8.0", "ruff>=0.5"]

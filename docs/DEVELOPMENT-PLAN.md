@@ -1,8 +1,8 @@
 # Paratz development plan
 
-Applies the professional lifecycle (see `research/07-cycle-de-developpement.md`)
+Applies the professional lifecycle (see `research/07-development-lifecycle.md`)
 to Paratz: an open-source, non-commercial AI pentester built by **merging** the
-best existing projects (`research/08-fusion-des-projets.md`). No calendar dates;
+best existing projects (`research/08-project-merge.md`). No calendar dates;
 we advance phase by phase. Each phase has an **exit gate**.
 
 ```
