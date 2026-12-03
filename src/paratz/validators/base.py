@@ -1,0 +1,40 @@
+from __future__ import annotations
+
+import abc
+from dataclasses import dataclass, field
+
+from ..findings import Evidence
+from ..http import HttpClient
+
+
+@dataclass
+class ValidationResult:
+    """The outcome of one validation experiment.
+
+    ``confirmed`` is only True when the experiment demonstrated the
+    vulnerability in a way a non-vulnerable target could not reproduce. The
+    evidence is the request/response trail that proves it, suitable for a human
+    (or a re-test) to replay.
+    """
+
+    confirmed: bool
+    technique: str = ""
+    detail: str = ""
+    evidence: list[Evidence] = field(default_factory=list)
+
+
+class Validator(abc.ABC):
+    """Runs a reproducible experiment to prove (or refute) one vulnerability."""
+
+    vuln_class: str = "abstract"
+    cwe: str | None = None
+
+    @abc.abstractmethod
+    def validate(
+        self,
+        http: HttpClient,
+        url: str,
+        param: str,
+        baseline_value: str,
+    ) -> ValidationResult:
+        raise NotImplementedError

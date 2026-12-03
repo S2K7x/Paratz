@@ -49,11 +49,12 @@ market, legal, and the merge matrix). Start with
 ## Code layout
 
 ```
-src/paratz/        core package (coordinator, agents, scope, roe, findings, sarif, audit)
+src/paratz/        core package (coordinator, scope, roe, findings, sarif, audit, http)
   llm/             model-agnostic provider interface (+ offline stub)
-  sandbox/         isolated tool execution (+ safe no-op for v0.1)
-  agents/          worker agents (v0.1: mapper)
-tests/             standard-library unit tests
+  sandbox/         isolated tool execution (+ safe no-op)
+  agents/          worker agents (mapper, sqli)
+  validators/      deterministic prove-before-report checks (sqli)
+tests/             standard-library unit tests (+ in-process vulnerable fixture)
 docs/              PRD, architecture, ADRs, threat model, plan
 ```
 

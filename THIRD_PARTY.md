@@ -4,9 +4,12 @@ Paratz is built by merging ideas and code from existing projects. This file
 records code we port in and the license that governs it. (Reusing an *idea*
 described publicly does not require an entry; copying *code* does.)
 
-As of v0.1, Paratz contains **no ported third-party code** — the skeleton is
-original and uses only the Python standard library. Entries will be added here
-as code is reused.
+As of v0.2, Paratz contains **no ported third-party code** — all of it is
+original and uses only the Python standard library. The design *ideas* it
+reimplements (XBOW's ephemeral single-objective workers; Shannon's
+"no exploit, no report"; the boolean-based blind SQLi oracle, which is standard
+public pentest technique) require no entry. Entries will be added here if and
+when code is actually copied in.
 
 ## How we reuse
 

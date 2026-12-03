@@ -12,7 +12,7 @@ Phase 2  Validation (PoC, go/no-go)[next]
 Phase 3  Scoping (PRD, MVP)        [done]  -> docs/PRD.md
 Phase 4  Design (arch, ADRs, threat model) [done] -> docs/
 Phase 5  Project setup (repo, CI, governance) [done]
-Phase 6  Iterative build -> MVP (v0.x) [in progress: v0.1]
+Phase 6  Iterative build -> MVP (v0.x) [in progress: v0.2]
 Phase 7  Tests & benchmark bench
 Phase 8  Alpha -> Beta -> RC
 Phase 9  Launch 1.0
@@ -61,7 +61,7 @@ Small increments, each runnable. Order:
 | Version | Content | Reuses |
 |---|---|---|
 | **v0.1** [done] | CLI + RoE + deny-by-default scope + findings model + SARIF + audit + coordinator + mapper; safe stubs (offline) | Strix, PentAGI, XBOW idea, Shannon rule |
-| v0.2 | Real coordinator + ephemeral workers; SQLi end to end with a deterministic validator; report | XBOW (idea), Shannon |
+| **v0.2** [done] | Real coordinator + ephemeral workers; SQLi end to end with a deterministic boolean-differential validator; HTTP client (tagged, rate-limited); report. Tested offline against an in-process vulnerable fixture | XBOW (idea), Shannon |
 | v0.3 | IDOR (A/B accounts) + XSS (headless browser); consensus; dedup | RunSybil, BugBunny, XBOW |
 | v0.4 | Full guardrails: command checker, impact levels, kill switch, rate limiting | XBOW, Aikido, Cantina |
 | v0.5 | White-box: source analysis + reconciliation with live | Shannon |

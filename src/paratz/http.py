@@ -1,0 +1,143 @@
+"""HTTP client abstraction: the one tool exploitation workers are given.
+
+Workers never reach the network directly; they go through an ``HttpClient``.
+That keeps traffic taggable, rate-limited and auditable, and it lets tests
+drive a worker against an in-process application with no sockets at all (so the
+whole suite runs offline and deterministically).
+
+- ``UrllibHttpClient`` talks to a real target over HTTP(S) using the standard
+  library only. It tags its traffic with a header (an XBOW idea) so a target's
+  operators can tell Paratz apart from a real attacker, and it honours the rate
+  limit from the rules of engagement.
+- ``InProcessHttpClient`` dispatches to a Python callable instead of a socket.
+  It is what the test fixture uses.
+"""
+
+from __future__ import annotations
+
+import abc
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+# Header used to tag Paratz traffic so defenders can identify it.
+TRAFFIC_TAG_HEADER = "X-Paratz-Scan"
+
+
+@dataclass
+class HttpResponse:
+    status: int
+    body: str
+    headers: dict[str, str] = field(default_factory=dict)
+    url: str = ""
+
+    @property
+    def normalized_body(self) -> str:
+        """Body reduced to a form stable enough to compare two responses.
+
+        Collapsing runs of whitespace keeps the comparison from tripping over
+        cosmetic differences while still reacting to real content changes.
+        """
+        return " ".join(self.body.split())
+
+
+class HttpClient(abc.ABC):
+    """Minimal request interface shared by the real and in-process clients."""
+
+    name: str = "abstract"
+
+    @abc.abstractmethod
+    def request(
+        self,
+        method: str,
+        url: str,
+        params: dict[str, str] | None = None,
+    ) -> HttpResponse:
+        raise NotImplementedError
+
+    def get(self, url: str, params: dict[str, str] | None = None) -> HttpResponse:
+        return self.request("GET", url, params)
+
+
+class UrllibHttpClient(HttpClient):
+    """Live HTTP client built on the standard library.
+
+    Not exercised by the offline test suite (which uses the in-process client),
+    but kept correct and dependency-free so a real scan works without extras.
+    """
+
+    name = "urllib"
+
+    def __init__(self, max_requests_per_second: float = 2.0, timeout: float = 15.0):
+        self.timeout = timeout
+        self._min_interval = 1.0 / max_requests_per_second if max_requests_per_second > 0 else 0.0
+        self._last_request = 0.0
+
+    def _throttle(self) -> None:
+        if self._min_interval <= 0:
+            return
+        elapsed = time.monotonic() - self._last_request
+        if elapsed < self._min_interval:
+            time.sleep(self._min_interval - elapsed)
+        self._last_request = time.monotonic()
+
+    def request(
+        self,
+        method: str,
+        url: str,
+        params: dict[str, str] | None = None,
+    ) -> HttpResponse:
+        if params:
+            parts = urllib.parse.urlsplit(url)
+            query = dict(urllib.parse.parse_qsl(parts.query, keep_blank_values=True))
+            query.update(params)
+            url = urllib.parse.urlunsplit(
+                parts._replace(query=urllib.parse.urlencode(query))
+            )
+        self._throttle()
+        req = urllib.request.Request(
+            url, method=method, headers={TRAFFIC_TAG_HEADER: "1", "User-Agent": "paratz"}
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                body = resp.read().decode("utf-8", errors="replace")
+                headers = {k: v for k, v in resp.headers.items()}
+                return HttpResponse(resp.status, body, headers, url)
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
+            return HttpResponse(exc.code, body, dict(exc.headers or {}), url)
+
+
+# An in-process app: (method, path, query) -> (status, body).
+InProcessApp = Callable[[str, str, dict[str, str]], "tuple[int, str]"]
+
+
+class InProcessHttpClient(HttpClient):
+    """Dispatches requests to a Python callable instead of a network socket.
+
+    Lets a worker be driven end to end against a vulnerable fixture with no
+    network, so tests are deterministic and offline.
+    """
+
+    name = "in-process"
+
+    def __init__(self, app: InProcessApp):
+        self.app = app
+        self.request_count = 0
+
+    def request(
+        self,
+        method: str,
+        url: str,
+        params: dict[str, str] | None = None,
+    ) -> HttpResponse:
+        parts = urllib.parse.urlsplit(url)
+        query = dict(urllib.parse.parse_qsl(parts.query, keep_blank_values=True))
+        if params:
+            query.update(params)
+        self.request_count += 1
+        status, body = self.app(method, parts.path or "/", query)
+        return HttpResponse(status, body, {}, url)

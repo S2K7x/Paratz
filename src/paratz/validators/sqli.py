@@ -1,0 +1,144 @@
+"""Deterministic SQL-injection validator (boolean-based differential oracle).
+
+The oracle does not look for SQL error strings (those are easy to fake and easy
+to suppress). Instead it runs a differential experiment the application's own
+logic answers:
+
+    baseline  : param = V                 (the original value)
+    true-probe: param = V <AND 1=1>       (a condition that is always true)
+    false-probe: param = V <AND 1=2>      (a condition that is always false)
+
+If the parameter is concatenated into a SQL query, the database evaluates the
+injected condition, so:
+
+    response(true-probe)  == response(baseline)   (query unchanged in effect)
+    response(false-probe) != response(baseline)   (query now matches nothing)
+
+A target that is *not* injectable treats the whole payload as a literal value,
+so the true-probe already differs from the baseline and the oracle stays
+negative. A static page makes every response equal, so the false-probe does not
+differ and the oracle stays negative too. The experiment is repeated once to
+require the behaviour to be reproducible before it is believed.
+
+Two injection contexts are tried: numeric (payload appended bare) and
+single-quoted string (payload breaks out of the quotes). Error strings, when
+present, are attached as corroborating evidence only — never as the proof.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from ..findings import Evidence
+from ..http import HttpClient, HttpResponse
+from .base import ValidationResult, Validator
+
+# Corroborating only; never the sole basis for a confirmation.
+_SQL_ERROR_SIGNATURES = (
+    "sql syntax",
+    "sqlite3.",
+    "syntaxerror",
+    "unrecognized token",
+    "psycopg2",
+    "ora-0",
+    "you have an error in your sql",
+    "unclosed quotation mark",
+    "near \"",
+)
+
+
+@dataclass
+class _Context:
+    name: str
+    true_payload: str
+    false_payload: str
+
+
+def _contexts(value: str) -> list[_Context]:
+    return [
+        _Context("numeric", f"{value} AND 1=1", f"{value} AND 1=2"),
+        _Context("string", f"{value}' AND '1'='1", f"{value}' AND '1'='2"),
+    ]
+
+
+def _same(a: HttpResponse, b: HttpResponse) -> bool:
+    return a.status == b.status and a.normalized_body == b.normalized_body
+
+
+def _has_sql_error(resp: HttpResponse) -> bool:
+    low = resp.body.lower()
+    return any(sig in low for sig in _SQL_ERROR_SIGNATURES)
+
+
+class SqliValidator(Validator):
+    vuln_class = "sql_injection"
+    cwe = "CWE-89"
+
+    def validate(
+        self,
+        http: HttpClient,
+        url: str,
+        param: str,
+        baseline_value: str,
+    ) -> ValidationResult:
+        baseline = http.get(url, {param: baseline_value})
+
+        for ctx in _contexts(baseline_value):
+            true_resp = http.get(url, {param: ctx.true_payload})
+            false_resp = http.get(url, {param: ctx.false_payload})
+
+            true_matches = _same(true_resp, baseline)
+            false_differs = not _same(false_resp, baseline)
+            if not (true_matches and false_differs):
+                continue
+
+            # Reproduce once: a real injection behaves the same way again.
+            true_again = http.get(url, {param: ctx.true_payload})
+            false_again = http.get(url, {param: ctx.false_payload})
+            if not (_same(true_again, baseline) and not _same(false_again, baseline)):
+                continue
+
+            corroborating = ""
+            if _has_sql_error(false_resp) or _has_sql_error(true_resp):
+                corroborating = " A database error string was also observed (corroborating)."
+
+            evidence = [
+                Evidence(
+                    description=f"Baseline: {param}={baseline_value!r}",
+                    request=f"GET {url} [{param}={baseline_value}]",
+                    response=f"HTTP {baseline.status}, {len(baseline.body)} bytes",
+                ),
+                Evidence(
+                    description=(
+                        f"Always-true probe ({ctx.name} context): "
+                        f"{param}={ctx.true_payload!r} -> same as baseline"
+                    ),
+                    request=f"GET {url} [{param}={ctx.true_payload}]",
+                    response=f"HTTP {true_resp.status}, {len(true_resp.body)} bytes",
+                ),
+                Evidence(
+                    description=(
+                        f"Always-false probe ({ctx.name} context): "
+                        f"{param}={ctx.false_payload!r} -> differs from baseline"
+                    ),
+                    request=f"GET {url} [{param}={ctx.false_payload}]",
+                    response=f"HTTP {false_resp.status}, {len(false_resp.body)} bytes",
+                ),
+                Evidence(description="Reproduced: true/false behaviour held on a second run."),
+            ]
+            return ValidationResult(
+                confirmed=True,
+                technique=f"boolean-based blind ({ctx.name} context)",
+                detail=(
+                    f"Parameter {param!r} is injectable: an always-true condition left the "
+                    f"response identical to the baseline while an always-false condition "
+                    f"changed it, reproducibly.{corroborating}"
+                ),
+                evidence=evidence,
+            )
+
+        return ValidationResult(
+            confirmed=False,
+            technique="boolean-based blind",
+            detail=f"No boolean differential observed for parameter {param!r}; not injectable.",
+        )

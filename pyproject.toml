@@ -1,6 +1,6 @@
 [project]
 name = "paratz"
-version = "0.1.0"
+version = "0.2.0"
 description = "Open-source, non-commercial AI penetration testing tool that finds, proves, and helps fix vulnerabilities."
 readme = "README.md"
 requires-python = ">=3.11"

@@ -68,6 +68,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
 
     print(f"Scanned {args.target}")
     print(f"  in-scope endpoints mapped: {len(result.endpoints)}")
+    print(f"  injection points tested: {result.injection_points_tested}")
     print(f"  proven findings: {sum(1 for f in result.findings if f.is_reportable)}")
     print(f"  highest proven severity: {result.highest_severity}")
     print(f"  report: {out_dir / 'report.md'}")

@@ -32,7 +32,13 @@ def to_markdown(result: RunResult) -> str:
         lines += [f"- `{e}`" for e in result.endpoints]
     else:
         lines.append("- (none)")
-    lines += ["", "## Proven findings", ""]
+    lines += [
+        "",
+        f"Injection points tested: {result.injection_points_tested}",
+        "",
+        "## Proven findings",
+        "",
+    ]
     reportable = [f for f in result.findings if f.is_reportable]
     if reportable:
         for f in reportable:
@@ -54,8 +60,8 @@ def to_markdown(result: RunResult) -> str:
         lines += [
             (
                 "No proven findings. Paratz only reports vulnerabilities it has "
-                "demonstrated with a reproducible proof of concept. (v0.1 performs "
-                "mapping only; exploitation lands in a later version.)"
+                "demonstrated with a reproducible proof of concept; suspected-but-"
+                "unproven candidates are never reported."
             ),
             "",
         ]

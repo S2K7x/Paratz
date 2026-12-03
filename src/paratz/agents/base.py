@@ -4,6 +4,7 @@ import abc
 from dataclasses import dataclass
 
 from ..audit import AuditLog
+from ..http import HttpClient
 from ..llm.base import LLMProvider
 from ..roe import RulesOfEngagement
 from ..sandbox.base import Sandbox
@@ -17,6 +18,7 @@ class AgentContext:
     provider: LLMProvider
     sandbox: Sandbox
     audit: AuditLog
+    http: HttpClient | None = None
 
     def authorize(self, url: str) -> bool:
         """Scope check + audit. Agents MUST call this before touching a target."""

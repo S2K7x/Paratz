@@ -1,7 +1,8 @@
 # Architecture
 
-This is the target design. v0.1 implements the spine (coordinator, one worker,
-scope, validation gate, reporting) with safe stubs; later versions fill it in.
+This is the target design. v0.2 implements the spine (coordinator, ephemeral
+workers, scope, an HTTP tool, a deterministic validator, reporting) with the
+SQL-injection class wired end to end; later versions fill in the rest.
 Rationale and sources are in `research/03-architecture-and-techniques.md` and
 `research/08-project-merge.md`.
 
@@ -36,13 +37,17 @@ Rationale and sources are in `research/03-architecture-and-techniques.md` and
 ## Components (map to the code in `src/paratz/`)
 
 - **Coordinator** (`coordinator.py`): persistent orchestrator. Authorizes the
-  target, dispatches workers, (later) collects candidates, requires validation
-  and consensus, assembles results.
+  target, maps the surface, spawns one ephemeral worker per injection point,
+  collects proven findings. (Consensus and de-dup land in v0.3.)
 - **Worker agents** (`agents/`): short-lived, single objective, fresh context,
-  retired after the mission — so bad assumptions don't accumulate (XBOW). v0.1:
-  `MapperAgent`.
-- **Validators** (later, `validators/`): deterministic, non-LLM checks that
-  confirm a candidate is really exploitable. The core trust mechanism.
+  retired after the mission — so bad assumptions don't accumulate (XBOW).
+  `MapperAgent` (surface), `SqliAgent` (one injection point).
+- **HTTP client** (`http.py`): the tool workers use to reach a target. The live
+  client tags its traffic and honours the RoE rate limit; an in-process client
+  lets the suite drive a worker against a fixture with no sockets.
+- **Validators** (`validators/`): deterministic, non-LLM experiments that
+  confirm a candidate is really exploitable — the core trust mechanism.
+  `SqliValidator` uses a reproducible boolean-based differential oracle.
 - **Sandbox** (`sandbox/`): isolated execution for tools. Target: ephemeral
   Docker container, repo mounted read-only, no host Docker socket, egress
   filtered to scope. v0.1: `NoopSandbox` (runs nothing).

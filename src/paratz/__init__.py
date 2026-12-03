@@ -11,4 +11,4 @@ rules of engagement, the findings model, SARIF export, an audit log, and the
 coordinator/agent/sandbox/LLM interfaces.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

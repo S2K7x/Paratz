@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from typing import ClassVar
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 from .base import Agent, AgentContext
 
@@ -28,7 +28,10 @@ class MapperAgent(Agent):
     ]
 
     def run(self, ctx: AgentContext, target: str) -> dict:
-        base = target if target.endswith("/") else target + "/"
+        # Map conventional paths from the host root, ignoring any path/query on
+        # the target itself (e.g. an injection URL like /item?id=1).
+        parts = urlsplit(target)
+        base = f"{parts.scheme}://{parts.netloc}/"
         in_scope: list[str] = []
         out_of_scope: list[str] = []
         for path in self.DEFAULT_PATHS:
