@@ -1,4 +1,7 @@
-# Pistes pour Paratz (à discuter, rien n'est décidé)
+# Pistes pour Paratz
+
+> **Mise à jour 2026-12-03 :** décidé — projet **open source non commercial**, construit par **fusion** des projets existants.
+> Voir `DECISIONS.md`, `research/08-fusion-des-projets.md` et `PLAN-DE-DEVELOPPEMENT.md`. Les angles « prix » ci-dessous ne s'appliquent plus.
 
 ## Constat
 
@@ -25,10 +28,10 @@
 
 ## Questions ouvertes
 
-- Open source (comme Strix/Shannon, pour l'adoption) ou fermé ? Quelle licence (Apache vs AGPL) ?
-- Construire sur une base existante (fork Strix Apache-2.0 / Shannon AGPL) ou partir de zéro ?
+- ~~Open source ou fermé ?~~ → open source, non commercial. Licence : AGPL-3.0 recommandée (à confirmer).
+- ~~Base existante ou zéro ?~~ → fusion des projets existants ; forme exacte à décider (ADR-0001).
 - Quels modèles : API fermées (risque de refus cyber) ou open-weight auto-hébergés ?
-- Quelle cible client prioritaire et quel prix ?
+- Quels utilisateurs cibles en priorité (développeurs, étudiants, chercheurs, petites équipes) ?
 - Benchmarks pour mesurer nos progrès : XBOW (104 challenges), banc maison d'apps vulnérables (Juice Shop, DVWA, crAPI…), BountyBench/CyberGym.
 - Cadre juridique (CGU, autorisation, assurance RC pro).
 
@@ -36,5 +39,5 @@
 
 - Lire le comparatif Doyensec Aikido vs XBOW et le doc `shannon-xbow-aikido-benchmark.md`.
 - Billets techniques : XBOW « 200 zero-days, zero false positives », Cantina « AI vs human pentest benchmark » et « Apex vs Claude/Codex ».
-- RunSybil, Horizon3 NodeZero, Pentera, Hadrian (non étudiés ici).
+- ~~RunSybil, Horizon3 NodeZero~~ (voir `01b`) ; Pentera, Hadrian non étudiés.
 - Page Shannon (shannon-ai.com, 403) et PDF du talk Black Hat (trop gros) : à récupérer autrement.

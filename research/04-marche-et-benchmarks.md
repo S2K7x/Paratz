@@ -4,12 +4,12 @@
 
 | Société | Info |
 |---|---|
-| Horizon3.ai (NodeZero) | Series E 250 M$ (août 2026), valorisation > 2 Md$, 428,5 M$ levés au total ; 170 000+ pentests autonomes revendiqués |
+| Horizon3.ai (NodeZero) | Series E 250 M$ (août 2026), valorisation 2 Md$, ~100 M$ d'ARR, ~7 000 clients ; prix publics 15–85 $/actif |
 | XBOW | Series C ~120 M$ (mars 2026), valorisation ~1 Md$ ; totaux variables selon les sources |
 | Aikido | Series C 370 M$, valorisation 4 Md$ (selon leur site) |
 | Tenzai | Seed 75 M$ (Greylock, Lux, Battery) |
 | Parameter | Y Combinator |
-| RunSybil | Peu de données ; test web boîte noire autonome |
+| RunSybil | Series A 40 M$ (mars 2026, Khosla, Anthology Fund d'Anthropic) ; fondé par d'anciens d'OpenAI / Meta / Mandiant |
 
 Autres acteurs cités : Pentera, Cobalt, Synack, Hadrian, Trend Micro AESIR, Intruder.
 
@@ -30,7 +30,7 @@ Les répondants estiment que l'automatisation complète rate des vulnérabilité
 
 | Benchmark | Contenu | Résultats cités |
 |---|---|---|
-| **XBOW benchmark** | 104 challenges web conteneurisés, 26 catégories | XBOW ~85 % (boîte noire) ; Shannon 96,15 % (boîte blanche sans indices, auto-déclaré) ; agents de code génériques déjà forts |
+| **XBOW benchmark** | 104 challenges web conteneurisés, 26 catégories, Apache-2.0 | **Déclaré saturé par XBOW mi-2026 (~100 % = standard du marché)** ; XBOW ~85 % historiquement ; Shannon 96,15 % (boîte blanche) |
 | CVE-Bench | CVE web réelles | ≤ 10–13 % en zero-day, 12,5 % avec description |
 | Fang et al. 2024 | One-day CVE | GPT-4 87 % avec advisory, 7 % sans |
 | HPTSA | 14 vulnérabilités réelles | 42 % pass@5, ×4,3 vs agent unique |
