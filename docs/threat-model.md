@@ -1,0 +1,29 @@
+# Threat model of Paratz itself
+
+An offensive tool is dangerous if misused or subverted. This models threats to
+Paratz and the controls that mitigate them. (Separate from the vulnerabilities
+Paratz looks for in targets.)
+
+## Assets
+- The operator's credentials and target data.
+- The authorization boundary (scope).
+- The machine Paratz runs on and its network position.
+
+## Threats and mitigations
+
+| # | Threat | Mitigation (status) |
+|---|---|---|
+| T1 | Testing an unauthorized target (scope drift, stale asset list, cached target) | Mandatory RoE with deny-by-default allow list; scope checked in code before any action; audit log. **(v0.1: done for URLs.)** Egress filtering at the sandbox. *(later)* |
+| T2 | Destructive action (data change/deletion, DoS, sending email) | Non-destructive by default (`allow_destructive` off); impact levels; command checker / safety judge before execution. *(gate designed; checker later)* |
+| T3 | Prompt injection from the target (a page tells the agent to attack elsewhere / exfiltrate) | Scope check is in code, not the prompt, so injected instructions can't widen scope; agents get only the tools their mission needs; actions audited. **(scope gate: done)** |
+| T4 | Sandbox escape / host compromise via a tool | Ephemeral container, no host Docker socket, least privilege, isolated browser. *(Docker sandbox later; v0.1 runs nothing — NoopSandbox)* |
+| T5 | Secret leakage (creds in logs/reports, or sent to an LLM provider) | Keep secrets out of reports; redact logs; local models option; document data handling. *(ongoing)* |
+| T6 | Supply-chain compromise of Paratz or its deps | Minimal deps; pinned/locked deps; signed releases + SBOM + SLSA at 1.0; dependency scanning in CI. *(planned)* |
+| T7 | Runaway cost / infinite loops | Per-run budgets, rate limits, hard tool-call limits (PentAGI-style), kill switch. *(RoE carries rate limit; enforcement later)* |
+| T8 | Weakened safety controls by a fork/contributor | Controls documented as invariants; CODEOWNERS/review on safety modules; tests assert deny-by-default. **(scope tests: done)** |
+
+## Invariants (must always hold)
+- No target is touched unless it passes the in-code scope check.
+- No finding is reported unless proven (`Status.EXPLOITED`).
+- Every scope decision and action is recorded in the audit log.
+- Destructive behavior is impossible without explicit, logged sign-off.

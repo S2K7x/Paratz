@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.env
+
+# Paratz run outputs
+paratz-out/
+*.sarif
+audit.jsonl
+paratz.roe.json
+
+# Tooling
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/

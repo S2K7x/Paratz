@@ -1,13 +1,17 @@
-# Décisions du projet
+# Decisions
 
-Journal des décisions prises. Les décisions d'architecture détaillées iront dans `docs/adr/` (une décision par fichier).
+Log of decisions taken. Detailed architecture decisions live in `docs/adr/`.
 
-| # | Date | Décision | Statut |
+| # | Date | Decision | Status |
 |---|---|---|---|
-| D1 | 2026-12-03 | Paratz est **open source** et **ne sera pas commercialisé**. | Décidé |
-| D2 | 2026-12-03 | On **ne réinvente pas la roue** : on fusionne les fonctionnalités, architectures et logiques des projets existants et on les optimise (voir `research/08-fusion-des-projets.md`). | Décidé |
-| D3 | 2026-12-03 | On suit un cycle de développement professionnel (voir `PLAN-DE-DEVELOPPEMENT.md`). | Décidé |
-| D4 | — | Licence : **AGPL-3.0** recommandée (seule licence qui permet de reprendre du code Strix + PentAGI + Shannon, et qui empêche un SaaS fermé basé sur Paratz). | **À confirmer** |
-| D5 | — | Base technique : nouveau squelette Python qui reprend des modules existants (vs fork de Strix / Shannon / PentAGI). | **À confirmer (ADR-0001)** |
-| D6 | — | Périmètre de la v1 : apps web et API (le réseau interne viendra plus tard). | **À confirmer** |
-| D7 | — | Modèles : agnostique via LiteLLM, avec support des modèles locaux open-weight. | **À confirmer** |
+| D1 | 2026-12-03 | Paratz is **open source** and **not commercialized** (by us). | Decided |
+| D2 | 2026-12-03 | **Don't reinvent the wheel**: merge features, architecture and logic from existing projects and optimize them (see `research/08-fusion-des-projets.md`). | Decided |
+| D3 | 2026-12-03 | Follow a professional development pipeline (`docs/DEVELOPMENT-PLAN.md`). | Decided |
+| D4 | 2026-12-03 | **License: AGPL-3.0-or-later** — the only license that lets us reuse Strix (Apache) + PentAGI (MIT) + Shannon (AGPL) and that blocks a closed SaaS fork. See ADR-0003. | Decided |
+| D5 | 2026-12-03 | **New Python skeleton** that reuses modules/ideas from existing projects (not a fork). See ADR-0001/0002. | Decided |
+| D6 | 2026-12-03 | **v1 scope: web apps and APIs.** Internal network, mobile, smart contracts are post-1.0. | Decided |
+| D7 | 2026-12-03 | **Model-agnostic via LiteLLM**, local open-weight models supported; offline stub for tests. See ADR-0004. | Decided |
+| D8 | 2026-12-03 | **Project language is English** (code, docs, issues). Existing French research notes pending translation. | Decided |
+
+D4–D7 were confirmed when the build started on the recommended path. They are
+revisitable via a new ADR if Phase 2 validation gives a reason to change course.

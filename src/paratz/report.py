@@ -1,0 +1,62 @@
+"""Human-readable Markdown report for a run."""
+
+from __future__ import annotations
+
+from . import __version__
+from .coordinator import RunResult
+
+
+def to_markdown(result: RunResult) -> str:
+    lines = [
+        "# Paratz scan report",
+        "",
+        f"- Tool version: {__version__}",
+        f"- Target: `{result.target}`",
+        f"- Authorized: {'yes' if result.authorized else 'NO'}",
+        f"- Reason: {result.reason}",
+        f"- Highest proven severity: {result.highest_severity}",
+        "",
+    ]
+    if not result.authorized:
+        lines += [
+            (
+                "> The target was refused because it is outside the authorized "
+                "scope defined in the rules of engagement. Nothing was tested."
+            ),
+            "",
+        ]
+        return "\n".join(lines)
+
+    lines += ["## Mapped endpoints (in scope)", ""]
+    if result.endpoints:
+        lines += [f"- `{e}`" for e in result.endpoints]
+    else:
+        lines.append("- (none)")
+    lines += ["", "## Proven findings", ""]
+    reportable = [f for f in result.findings if f.is_reportable]
+    if reportable:
+        for f in reportable:
+            lines += [
+                f"### {f.title} ({f.severity.value})",
+                "",
+                f.description,
+                "",
+                "**Reproduction:**",
+                "",
+                f.reproduction or "(not recorded)",
+                "",
+                "**Remediation:**",
+                "",
+                f.remediation or "(not recorded)",
+                "",
+            ]
+    else:
+        lines += [
+            (
+                "No proven findings. Paratz only reports vulnerabilities it has "
+                "demonstrated with a reproducible proof of concept. (v0.1 performs "
+                "mapping only; exploitation lands in a later version.)"
+            ),
+            "",
+        ]
+    return "\n".join(lines)
