@@ -10,10 +10,38 @@ from __future__ import annotations
 
 import enum
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .scope import Scope
+
+
+@dataclass
+class Account:
+    """A test account the operator authorized Paratz to use.
+
+    Two or more accounts are what let Paratz prove authorization flaws such as
+    IDOR: one account tries to reach another's objects. ``headers`` carries
+    whatever authenticates the account (a session cookie, bearer token, ...);
+    ``owned_object_ids`` lists object references the account legitimately owns,
+    which the validator uses as the victim's objects and the attacker's own
+    control object.
+    """
+
+    name: str
+    headers: dict[str, str] = field(default_factory=dict)
+    owned_object_ids: list[str] = field(default_factory=list)
+
+    @classmethod
+    def from_dict(cls, data: dict) -> Account:
+        name = str(data.get("name", "")).strip()
+        if not name:
+            raise ValueError("each account must have a non-empty 'name'")
+        return cls(
+            name=name,
+            headers={str(k): str(v) for k, v in dict(data.get("headers", {})).items()},
+            owned_object_ids=[str(v) for v in data.get("owned_object_ids", [])],
+        )
 
 
 class ImpactLevel(enum.Enum):
@@ -35,6 +63,7 @@ class RulesOfEngagement:
     impact_level: ImpactLevel = ImpactLevel.MODERATE
     allow_destructive: bool = False  # never true without explicit sign-off
     max_requests_per_second: float = 2.0
+    accounts: list[Account] = field(default_factory=list)
     notes: str = ""
 
     @classmethod
@@ -63,6 +92,7 @@ class RulesOfEngagement:
             impact_level=ImpactLevel(data.get("impact_level", "moderate")),
             allow_destructive=bool(data.get("allow_destructive", False)),
             max_requests_per_second=float(data.get("max_requests_per_second", 2.0)),
+            accounts=[Account.from_dict(a) for a in data.get("accounts", [])],
             notes=str(data.get("notes", "")),
         )
 
@@ -83,7 +113,23 @@ TEMPLATE = {
     "impact_level": "moderate",
     "allow_destructive": False,
     "max_requests_per_second": 2.0,
-    "notes": "Only test systems you are authorized to test.",
+    "accounts": [
+        {
+            "name": "account-a",
+            "headers": {"Cookie": "session=REPLACE-WITH-ACCOUNT-A-SESSION"},
+            "owned_object_ids": ["REPLACE-WITH-AN-ID-ACCOUNT-A-OWNS"],
+        },
+        {
+            "name": "account-b",
+            "headers": {"Cookie": "session=REPLACE-WITH-ACCOUNT-B-SESSION"},
+            "owned_object_ids": ["REPLACE-WITH-AN-ID-ACCOUNT-B-OWNS"],
+        },
+    ],
+    "notes": (
+        "Only test systems you are authorized to test. 'accounts' is optional "
+        "and is used only for authorization tests such as IDOR; remove it if "
+        "you have no test accounts."
+    ),
 }
 
 

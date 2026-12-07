@@ -1,0 +1,126 @@
+"""Deterministic IDOR validator (cross-account differential oracle).
+
+IDOR (Insecure Direct Object Reference, CWE-639) is an *authorization* flaw, so
+it can only be proven with at least two accounts: an attacker and a victim. The
+oracle runs a differential experiment the application's own access control
+answers, and never trusts an error string or an LLM opinion.
+
+    victim_self   : victim  fetches param = victim_value   -> the victim's data
+    attacker_self : attacker fetches param = attacker_value -> the attacker's data
+    attacker_cross: attacker fetches param = victim_value   -> under test
+
+The vulnerability is confirmed only when BOTH hold, reproducibly:
+
+1. ``attacker_cross`` is byte-for-byte the victim's private representation
+   (``attacker_cross == victim_self``, status 200): the attacker, by changing
+   only the object reference, received another user's object.
+2. The object is genuinely per-owner, not a public page served to everyone
+   (``victim_self != attacker_self``): different accounts legitimately see
+   different content. This guard is what keeps a public page or a static
+   response from ever being flagged.
+
+A correctly authorized endpoint fails condition 1 (it returns 403, the
+attacker's own record, or nothing for a foreign id), so the oracle stays
+negative. A public page fails condition 2. The experiment is repeated once to
+require the behaviour to be reproducible before it is believed.
+"""
+
+from __future__ import annotations
+
+from ..findings import Evidence
+from ..http import HttpClient, HttpResponse
+from .base import ValidationResult
+
+
+def _same(a: HttpResponse, b: HttpResponse) -> bool:
+    return a.status == b.status and a.normalized_body == b.normalized_body
+
+
+class IdorValidator:
+    """Proves (or refutes) a horizontal IDOR between two accounts.
+
+    This validator has a wider signature than the single-parameter
+    :class:`~paratz.validators.base.Validator` family (it needs two sets of
+    credentials), so it stands on its own while still returning the shared
+    :class:`ValidationResult`.
+    """
+
+    vuln_class = "idor"
+    cwe = "CWE-639"
+
+    def validate(
+        self,
+        http: HttpClient,
+        url: str,
+        param: str,
+        attacker_headers: dict[str, str],
+        attacker_value: str,
+        victim_headers: dict[str, str],
+        victim_value: str,
+    ) -> ValidationResult:
+        negative = ValidationResult(
+            confirmed=False,
+            technique="cross-account differential",
+            detail=(
+                f"No cross-account access observed for parameter {param!r}; "
+                "the endpoint either enforces ownership or serves public content."
+            ),
+        )
+
+        if victim_value == attacker_value:
+            return negative
+
+        victim_self = http.get(url, {param: victim_value}, victim_headers)
+        attacker_self = http.get(url, {param: attacker_value}, attacker_headers)
+        attacker_cross = http.get(url, {param: victim_value}, attacker_headers)
+
+        got_victim_data = attacker_cross.status == 200 and _same(attacker_cross, victim_self)
+        is_per_owner = not _same(victim_self, attacker_self)
+        if not (got_victim_data and is_per_owner):
+            return negative
+
+        # Reproduce once: a real authorization flaw behaves the same way again.
+        attacker_cross_again = http.get(url, {param: victim_value}, attacker_headers)
+        if not _same(attacker_cross_again, victim_self):
+            return negative
+
+        evidence = [
+            Evidence(
+                description=(
+                    f"Victim fetches own object ({param}={victim_value!r}) -> "
+                    "the victim's private record"
+                ),
+                request=f"GET {url} [{param}={victim_value}] as victim",
+                response=f"HTTP {victim_self.status}, {len(victim_self.body)} bytes",
+            ),
+            Evidence(
+                description=(
+                    f"Attacker fetches own object ({param}={attacker_value!r}) -> "
+                    "a different record (proves content is per-owner, not public)"
+                ),
+                request=f"GET {url} [{param}={attacker_value}] as attacker",
+                response=f"HTTP {attacker_self.status}, {len(attacker_self.body)} bytes",
+            ),
+            Evidence(
+                description=(
+                    f"Attacker fetches the victim's object ({param}={victim_value!r}) -> "
+                    "identical to the victim's own response: unauthorized read"
+                ),
+                request=f"GET {url} [{param}={victim_value}] as attacker",
+                response=f"HTTP {attacker_cross.status}, {len(attacker_cross.body)} bytes",
+            ),
+            Evidence(description="Reproduced: the cross-account read held on a second run."),
+        ]
+        return ValidationResult(
+            confirmed=True,
+            technique="cross-account differential",
+            detail=(
+                f"Parameter {param!r} is an insecure direct object reference: changing it "
+                f"from {attacker_value!r} to {victim_value!r} let the attacker account read "
+                "the victim account's private record (byte-for-byte identical to the "
+                "victim's own authorized response), reproducibly. The attacker's own object "
+                "returns different content, so the data is genuinely per-owner rather than "
+                "public."
+            ),
+            evidence=evidence,
+        )

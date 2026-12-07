@@ -55,11 +55,17 @@ class HttpClient(abc.ABC):
         method: str,
         url: str,
         params: dict[str, str] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> HttpResponse:
         raise NotImplementedError
 
-    def get(self, url: str, params: dict[str, str] | None = None) -> HttpResponse:
-        return self.request("GET", url, params)
+    def get(
+        self,
+        url: str,
+        params: dict[str, str] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> HttpResponse:
+        return self.request("GET", url, params, headers)
 
 
 class UrllibHttpClient(HttpClient):
@@ -89,6 +95,7 @@ class UrllibHttpClient(HttpClient):
         method: str,
         url: str,
         params: dict[str, str] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> HttpResponse:
         if params:
             parts = urllib.parse.urlsplit(url)
@@ -98,9 +105,14 @@ class UrllibHttpClient(HttpClient):
                 parts._replace(query=urllib.parse.urlencode(query))
             )
         self._throttle()
-        req = urllib.request.Request(
-            url, method=method, headers={TRAFFIC_TAG_HEADER: "1", "User-Agent": "paratz"}
-        )
+        # The traffic tag stays fixed so defenders can always identify Paratz;
+        # caller headers (e.g. a session cookie for an authenticated account)
+        # are merged on top but can never drop the tag.
+        merged = {"User-Agent": "paratz"}
+        if headers:
+            merged.update(headers)
+        merged[TRAFFIC_TAG_HEADER] = "1"
+        req = urllib.request.Request(url, method=method, headers=merged)
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 body = resp.read().decode("utf-8", errors="replace")
@@ -111,8 +123,10 @@ class UrllibHttpClient(HttpClient):
             return HttpResponse(exc.code, body, dict(exc.headers or {}), url)
 
 
-# An in-process app: (method, path, query) -> (status, body).
-InProcessApp = Callable[[str, str, dict[str, str]], "tuple[int, str]"]
+# An in-process app: (method, path, query, headers) -> (status, body). Headers
+# let a fixture model authentication (e.g. a per-account session), which is what
+# the IDOR tests need to drive two accounts against the same endpoint.
+InProcessApp = Callable[[str, str, dict[str, str], dict[str, str]], "tuple[int, str]"]
 
 
 class InProcessHttpClient(HttpClient):
@@ -133,11 +147,12 @@ class InProcessHttpClient(HttpClient):
         method: str,
         url: str,
         params: dict[str, str] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> HttpResponse:
         parts = urllib.parse.urlsplit(url)
         query = dict(urllib.parse.parse_qsl(parts.query, keep_blank_values=True))
         if params:
             query.update(params)
         self.request_count += 1
-        status, body = self.app(method, parts.path or "/", query)
+        status, body = self.app(method, parts.path or "/", query, headers or {})
         return HttpResponse(status, body, {}, url)

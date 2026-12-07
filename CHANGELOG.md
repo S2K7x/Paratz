@@ -7,6 +7,18 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- v0.3 (in progress) — IDOR slice: a deterministic **cross-account differential
+  validator** for insecure direct object references (CWE-639). It proves the
+  flaw only when an attacker account reads a victim account's object
+  byte-for-byte while each account's own object differs (the per-owner guard
+  keeps public/static pages from being flagged), and requires the behaviour to
+  reproduce. Added an ephemeral `IdorAgent`, an `Account` model in the rules of
+  engagement (with the `init-roe` template documenting it), per-request auth
+  headers on the `HttpClient` (the Paratz traffic tag can never be dropped), and
+  coordinator wiring that spawns one worker per attacker/victim/object
+  combination when two or more authorized accounts are provided. Verified
+  offline against a new in-process account-based fixture. XSS (headless
+  browser), multi-agent consensus, and dedup remain for the rest of v0.3.
 - v0.2 exploitation path: a real coordinator that spawns one ephemeral worker
   per injection point, an `HttpClient` abstraction (live `urllib` client that
   tags and rate-limits its traffic, plus an in-process client for offline

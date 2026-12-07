@@ -35,6 +35,7 @@ def to_markdown(result: RunResult) -> str:
     lines += [
         "",
         f"Injection points tested: {result.injection_points_tested}",
+        f"IDOR probes tested: {result.idor_probes_tested}",
         "",
         "## Proven findings",
         "",

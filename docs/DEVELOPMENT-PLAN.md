@@ -12,7 +12,7 @@ Phase 2  Validation (PoC, go/no-go)[next]
 Phase 3  Scoping (PRD, MVP)        [done]  -> docs/PRD.md
 Phase 4  Design (arch, ADRs, threat model) [done] -> docs/
 Phase 5  Project setup (repo, CI, governance) [done]
-Phase 6  Iterative build -> MVP (v0.x) [in progress: v0.2]
+Phase 6  Iterative build -> MVP (v0.x) [in progress: v0.3]
 Phase 7  Tests & benchmark bench
 Phase 8  Alpha -> Beta -> RC
 Phase 9  Launch 1.0
@@ -62,13 +62,22 @@ Small increments, each runnable. Order:
 |---|---|---|
 | **v0.1** [done] | CLI + RoE + deny-by-default scope + findings model + SARIF + audit + coordinator + mapper; safe stubs (offline) | Strix, PentAGI, XBOW idea, Shannon rule |
 | **v0.2** [done] | Real coordinator + ephemeral workers; SQLi end to end with a deterministic boolean-differential validator; HTTP client (tagged, rate-limited); report. Tested offline against an in-process vulnerable fixture | XBOW (idea), Shannon |
-| v0.3 | IDOR (A/B accounts) + XSS (headless browser); consensus; dedup | RunSybil, BugBunny, XBOW |
+| **v0.3** [in progress] | IDOR (A/B accounts) **[done]** + XSS (headless browser); consensus; dedup | RunSybil, BugBunny, XBOW |
 | v0.4 | Full guardrails: command checker, impact levels, kill switch, rate limiting | XBOW, Aikido, Cantina |
 | v0.5 | White-box: source analysis + reconciliation with live | Shannon |
 | v0.6 | GitHub Action, severity gate; fix re-test by replaying the PoC | Shannon, Strix, Cantina |
 | v0.7 | Advanced auth (TOTP/OTP/SSO), memory, editable threat model | RunSybil, PentAGI, Cantina |
 
 Every version is scored on the bench (Phase 7); never regress.
+
+**v0.3 progress.** The IDOR half is done: a deterministic cross-account
+differential validator (CWE-639), an ephemeral `IdorAgent`, an `Account` model
+in the RoE, per-request auth headers on the `HttpClient`, and coordinator wiring
+that probes attacker/victim object pairs when two or more accounts are
+authorized — all verified offline against a new in-process account fixture. The
+remaining v0.3 slices are: XSS via a headless browser (offline-tested through an
+in-process reflecting fixture + an execution-context validator), multi-agent
+consensus, and cross-source dedup.
 
 ## Phase 7 — Tests & benchmark bench (continuous from v0.2)
 Unit/integration tests; engine bench (vulnerable lab + 104 XBOW challenges, then

@@ -44,7 +44,12 @@ def _render(rows: list) -> str:
 def make_app():
     conn = _db()
 
-    def app(method: str, path: str, query: dict[str, str]) -> tuple[int, str]:
+    def app(
+        method: str,
+        path: str,
+        query: dict[str, str],
+        headers: dict[str, str] | None = None,
+    ) -> tuple[int, str]:
         if path == "/item":
             raw = query.get("id", "1")
             # VULNERABLE: value concatenated straight into the SQL text.
