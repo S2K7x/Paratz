@@ -37,8 +37,15 @@ Rationale and sources are in `research/03-architecture-and-techniques.md` and
 ## Components (map to the code in `src/paratz/`)
 
 - **Coordinator** (`coordinator.py`): persistent orchestrator. Authorizes the
-  target, maps the surface, spawns one ephemeral worker per injection point,
-  collects proven findings. (Consensus and de-dup land in v0.3.)
+  target, maps the surface, spawns one ephemeral worker per injection point (and
+  per consensus run), runs each detection stage through consensus, de-dups, and
+  collects proven findings.
+- **Consensus and de-dup** (`consensus.py`): consensus runs a detection
+  `consensus_runs` times (RoE; default 1 = no-op) and keeps a finding only on a
+  quorum, yielding `confidence = agreements / runs`; de-dup merges findings that
+  share a signature into one (e.g. both directions of one IDOR endpoint),
+  recording `occurrences`. Neither can create a finding — both only filter or
+  merge findings a deterministic validator already proved.
 - **Worker agents** (`agents/`): short-lived, single objective, fresh context,
   retired after the mission — so bad assumptions don't accumulate (XBOW).
   `MapperAgent` (surface), `SqliAgent` (one injection point).

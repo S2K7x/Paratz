@@ -103,6 +103,7 @@ class XssAgent(Agent):
                 "Content-Security-Policy as defence in depth."
             ),
             evidence=result.evidence,
+            signature=f"xss:{point.url}:{point.param}",
         )
         return [finding]
 

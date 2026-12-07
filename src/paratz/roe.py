@@ -63,6 +63,9 @@ class RulesOfEngagement:
     impact_level: ImpactLevel = ImpactLevel.MODERATE
     allow_destructive: bool = False  # never true without explicit sign-off
     max_requests_per_second: float = 2.0
+    # How many times each detection is run for consensus (quorum = strict
+    # majority). 1 (default) = single detection, no consensus overhead.
+    consensus_runs: int = 1
     accounts: list[Account] = field(default_factory=list)
     notes: str = ""
 
@@ -92,6 +95,7 @@ class RulesOfEngagement:
             impact_level=ImpactLevel(data.get("impact_level", "moderate")),
             allow_destructive=bool(data.get("allow_destructive", False)),
             max_requests_per_second=float(data.get("max_requests_per_second", 2.0)),
+            consensus_runs=max(1, int(data.get("consensus_runs", 1))),
             accounts=[Account.from_dict(a) for a in data.get("accounts", [])],
             notes=str(data.get("notes", "")),
         )
@@ -113,6 +117,7 @@ TEMPLATE = {
     "impact_level": "moderate",
     "allow_destructive": False,
     "max_requests_per_second": 2.0,
+    "consensus_runs": 1,
     "accounts": [
         {
             "name": "account-a",

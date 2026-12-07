@@ -110,6 +110,26 @@ class TestCoordinatorEndToEnd(unittest.TestCase):
         self.assertEqual(result.injection_points_tested, 0)
         self.assertEqual(result.findings, [])
 
+    def test_consensus_runs_keep_proven_finding_and_record_occurrences(self):
+        # consensus_runs=3 against the deterministic fixture: unanimous agreement,
+        # so the finding survives with occurrences==3 and full confidence. One
+        # injection point -> one deduped finding (distinct signature).
+        roe = RulesOfEngagement.from_dict(
+            {
+                "authorized_by": "test-suite",
+                "scope": {"allowed_hosts": ["localhost"]},
+                "consensus_runs": 3,
+            }
+        )
+        coord = Coordinator(
+            roe=roe, audit_path=self.audit, http=InProcessHttpClient(make_app())
+        )
+        result = coord.scan("http://localhost/item?id=1")
+        reportable = [f for f in result.findings if f.is_reportable]
+        self.assertEqual(len(reportable), 1)
+        self.assertEqual(reportable[0].occurrences, 3)
+        self.assertAlmostEqual(reportable[0].confidence, 1.0)
+
 
 class TestSqliAgentGuards(unittest.TestCase):
     def test_run_point_requires_http_client(self):

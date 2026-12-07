@@ -29,6 +29,7 @@ from .agents.xss import XssAgent, XssPoint
 from .audit import AuditLog
 from .browser.base import BrowserProbe
 from .browser.noop import NoopBrowserProbe
+from .consensus import ConsensusPolicy, dedup, run_with_consensus
 from .findings import Finding, max_severity
 from .http import HttpClient, UrllibHttpClient
 from .knowledge import IDOR_METHODOLOGY
@@ -176,6 +177,10 @@ class Coordinator:
         # Default is the offline no-op browser: the XSS stage runs but proves
         # nothing until a real browser is supplied (see browser.build_browser).
         self.browser = browser or NoopBrowserProbe()
+        # Consensus: each detection runs this many times and a finding is kept
+        # only on a quorum (strict majority). runs==1 (default) is a no-op fast
+        # path, so behaviour is unchanged unless the RoE turns consensus on.
+        self.consensus = ConsensusPolicy(runs=roe.consensus_runs)
 
     # Cap on candidate reference parameter names the model may add for IDOR.
     MAX_IDOR_PARAMS = 10
@@ -248,24 +253,29 @@ class Coordinator:
         findings: list[Finding] = []
         points = injection_points(target)
         for point in points:
-            # Spawn a fresh worker per injection point: ephemeral, single
-            # objective, no state carried from the previous one.
-            worker = SqliAgent()
-            self.audit.record(
-                "worker_spawn",
-                objective=SqliAgent.objective,
-                role=worker.role,
-                url=point.url,
-                param=point.param,
-            )
-            found = worker.run_point(ctx, point)
-            self.audit.record(
-                "worker_done",
-                url=point.url,
-                param=point.param,
-                findings=len(found),
-            )
-            findings.extend(found)
+            # Spawn a fresh worker per injection point (and per consensus run):
+            # ephemeral, single objective, no state carried from the previous
+            # one. With consensus_runs > 1 the detection runs several times and
+            # a finding survives only on a quorum.
+            def detect_sqli(point: InjectionPoint = point) -> list[Finding]:
+                worker = SqliAgent()
+                self.audit.record(
+                    "worker_spawn",
+                    objective=SqliAgent.objective,
+                    role=worker.role,
+                    url=point.url,
+                    param=point.param,
+                )
+                found = worker.run_point(ctx, point)
+                self.audit.record(
+                    "worker_done",
+                    url=point.url,
+                    param=point.param,
+                    findings=len(found),
+                )
+                return found
+
+            findings.extend(run_with_consensus(detect_sqli, self.consensus))
 
         # Authorization testing (IDOR) needs at least two authorized accounts
         # from the rules of engagement; with fewer, this stage is a no-op.
@@ -286,48 +296,63 @@ class Coordinator:
                 )
         probes = idor_probes(target, self.roe.accounts, extra_params=extra_params)
         for probe in probes:
-            worker = IdorAgent()
-            self.audit.record(
-                "worker_spawn",
-                objective=IdorAgent.objective,
-                role=worker.role,
-                url=probe.url,
-                param=probe.param,
-                attacker=probe.attacker.name,
-                victim=probe.victim.name,
-            )
-            found = worker.run_probe(ctx, probe)
-            self.audit.record(
-                "worker_done",
-                url=probe.url,
-                param=probe.param,
-                attacker=probe.attacker.name,
-                victim=probe.victim.name,
-                findings=len(found),
-            )
-            findings.extend(found)
+            def detect_idor(probe: IdorProbe = probe) -> list[Finding]:
+                worker = IdorAgent()
+                self.audit.record(
+                    "worker_spawn",
+                    objective=IdorAgent.objective,
+                    role=worker.role,
+                    url=probe.url,
+                    param=probe.param,
+                    attacker=probe.attacker.name,
+                    victim=probe.victim.name,
+                )
+                found = worker.run_probe(ctx, probe)
+                self.audit.record(
+                    "worker_done",
+                    url=probe.url,
+                    param=probe.param,
+                    attacker=probe.attacker.name,
+                    victim=probe.victim.name,
+                    findings=len(found),
+                )
+                return found
+
+            findings.extend(run_with_consensus(detect_idor, self.consensus))
 
         # Reflected XSS: one ephemeral worker per injection point, proven by
         # in-browser execution. With the default no-op browser this stage runs
         # but proves nothing; a real browser (browser.build_browser) enables it.
         xss_points = [XssPoint(url=p.url, param=p.param, value=p.value) for p in points]
         for xp in xss_points:
-            worker = XssAgent()
-            self.audit.record(
-                "worker_spawn",
-                objective=XssAgent.objective,
-                role=worker.role,
-                url=xp.url,
-                param=xp.param,
-            )
-            found = worker.run_point(ctx, xp)
-            self.audit.record(
-                "worker_done", url=xp.url, param=xp.param, findings=len(found)
-            )
-            findings.extend(found)
+            def detect_xss(xp: XssPoint = xp) -> list[Finding]:
+                worker = XssAgent()
+                self.audit.record(
+                    "worker_spawn",
+                    objective=XssAgent.objective,
+                    role=worker.role,
+                    url=xp.url,
+                    param=xp.param,
+                )
+                found = worker.run_point(ctx, xp)
+                self.audit.record(
+                    "worker_done", url=xp.url, param=xp.param, findings=len(found)
+                )
+                return found
+
+            findings.extend(run_with_consensus(detect_xss, self.consensus))
 
         if hasattr(self.browser, "close"):
             self.browser.close()
+
+        # De-duplicate: one underlying flaw, reported once. The clearest case is
+        # a horizontal IDOR found once per attacker/victim direction; both share
+        # a direction-independent signature and collapse into a single finding
+        # carrying both directions' evidence.
+        raw_count = len(findings)
+        findings = dedup(findings)
+        if len(findings) != raw_count:
+            self.audit.record("dedup", raw=raw_count, deduped=len(findings))
 
         self.audit.record(
             "run_end",
@@ -336,6 +361,7 @@ class Coordinator:
             injection_points=len(points),
             idor_probes=len(probes),
             xss_points=len(xss_points),
+            consensus_runs=self.consensus.runs,
             findings=len(findings),
         )
         return RunResult(

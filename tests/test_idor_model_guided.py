@@ -102,10 +102,12 @@ class TestCoordinatorModelGuidedIdor(unittest.TestCase):
         result = self._coord(_model('["id"]')).scan("http://localhost/profile")
         self.assertEqual(result.idor_probes_tested, 2)
         reportable = [f for f in result.findings if f.is_reportable]
-        self.assertEqual(len(reportable), 2)
-        for f in reportable:
-            self.assertIs(f.status, Status.EXPLOITED)
-            self.assertEqual(f.cwe, "CWE-639")
+        # Both directions collapse into one deduped endpoint finding.
+        self.assertEqual(len(reportable), 1)
+        merged = reportable[0]
+        self.assertIs(merged.status, Status.EXPLOITED)
+        self.assertEqual(merged.cwe, "CWE-639")
+        self.assertEqual(merged.occurrences, 2)
 
     def test_offline_stub_changes_nothing(self) -> None:
         # Empty reply -> no extra params -> bare path yields no probes (unchanged).

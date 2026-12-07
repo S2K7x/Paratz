@@ -59,6 +59,13 @@ class Finding:
     reproduction: str = ""
     remediation: str = ""
     evidence: list[Evidence] = field(default_factory=list)
+    # Dedup/consensus identity: findings that describe the same underlying flaw
+    # share a signature (e.g. both directions of one IDOR endpoint). Empty means
+    # "derive one" (see consensus.signature_of).
+    signature: str = ""
+    # How many independent detections this finding represents after dedup /
+    # consensus (1 = a single detection).
+    occurrences: int = 1
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
 
     @property
@@ -75,6 +82,8 @@ class Finding:
             "cwe": self.cwe,
             "status": self.status.value,
             "confidence": self.confidence,
+            "signature": self.signature,
+            "occurrences": self.occurrences,
             "description": self.description,
             "reproduction": self.reproduction,
             "remediation": self.remediation,

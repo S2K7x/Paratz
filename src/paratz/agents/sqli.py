@@ -151,6 +151,7 @@ class SqliAgent(Agent):
                 "input validation as defence in depth."
             ),
             evidence=result.evidence,
+            signature=f"sqli:{point.url}:{point.param}",
         )
         return [finding]
 

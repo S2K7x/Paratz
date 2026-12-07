@@ -103,5 +103,8 @@ class IdorAgent(Agent):
                 "default."
             ),
             evidence=result.evidence,
+            # Direction-independent: both attacker/victim directions of one
+            # endpoint share a signature, so dedup collapses them into one.
+            signature=f"idor:{probe.url}:{probe.param}",
         )
         return [finding]

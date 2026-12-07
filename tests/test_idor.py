@@ -143,11 +143,15 @@ class TestCoordinatorIdorEndToEnd(unittest.TestCase):
         self.assertTrue(result.authorized)
         self.assertEqual(result.idor_probes_tested, 2)
         reportable = [f for f in result.findings if f.is_reportable]
-        # alice->bob and bob->alice are both exploitable (symmetric fixture flaw).
-        self.assertEqual(len(reportable), 2)
-        for f in reportable:
-            self.assertIs(f.status, Status.EXPLOITED)
-            self.assertEqual(f.cwe, "CWE-639")
+        # alice->bob and bob->alice are both exploitable (symmetric fixture flaw)
+        # but describe one endpoint flaw, so dedup collapses them into a single
+        # finding that records both directions.
+        self.assertEqual(len(reportable), 1)
+        merged = reportable[0]
+        self.assertIs(merged.status, Status.EXPLOITED)
+        self.assertEqual(merged.cwe, "CWE-639")
+        self.assertEqual(merged.occurrences, 2)
+        self.assertGreaterEqual(len(merged.evidence), 2)
         self.assertEqual(result.highest_severity, "high")
 
     def test_safe_target_yields_no_findings(self):

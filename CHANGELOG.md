@@ -7,6 +7,23 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- v0.4 (in progress) — **multi-agent consensus and de-duplication** (new
+  `src/paratz/consensus.py`). Consensus (an XBOW idea): each detection can run
+  several times and a finding is kept only on a quorum (strict majority by
+  default), set per run with `consensus_runs` in the rules of engagement
+  (default `1` = a no-op fast path, behaviour unchanged). Paratz's validators are
+  deterministic, so this guards against *flaky targets* (caching, load
+  balancers, timing) and yields a principled `confidence = agreements / runs`.
+  De-duplication merges findings that share a *signature* into one, combining
+  evidence, keeping the highest severity, and recording `occurrences`; the
+  clearest case is a horizontal IDOR found once per attacker/victim direction,
+  which now collapses into a single endpoint finding carrying both directions'
+  evidence. Neither mechanism can turn an unproven candidate into a finding —
+  both only ever filter or merge findings a validator already proved. The
+  coordinator wraps each detection stage (SQLi, IDOR, XSS) in
+  `run_with_consensus` (a fresh ephemeral worker per run) and de-dups before
+  building the `RunResult`; `Finding` gains `signature` and `occurrences`, the
+  Markdown report and SARIF export surface both, and consensus/dedup are audited.
 - v0.4 (in progress) — **reflected XSS, proven by a headless browser** (CWE-79).
   A new `XssAgent` and `XssValidator` prove XSS by **execution, not reflection**:
   a `BrowserProbe` loads the page with a payload that calls a unique marker and

@@ -36,6 +36,7 @@ def to_markdown(result: RunResult) -> str:
         "",
         f"Injection points tested: {result.injection_points_tested}",
         f"IDOR probes tested: {result.idor_probes_tested}",
+        f"XSS points tested: {result.xss_points_tested}",
         "",
         "## Proven findings",
         "",
@@ -43,9 +44,15 @@ def to_markdown(result: RunResult) -> str:
     reportable = [f for f in result.findings if f.is_reportable]
     if reportable:
         for f in reportable:
+            lines += [f"### {f.title} ({f.severity.value})", ""]
+            meta: list[str] = []
+            if f.confidence:
+                meta.append(f"confidence {f.confidence:.2f}")
+            if f.occurrences > 1:
+                meta.append(f"{f.occurrences} detections merged")
+            if meta:
+                lines += [f"_{' · '.join(meta)}_", ""]
             lines += [
-                f"### {f.title} ({f.severity.value})",
-                "",
                 f.description,
                 "",
                 "**Reproduction:**",

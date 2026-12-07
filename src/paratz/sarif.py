@@ -51,6 +51,7 @@ def to_sarif(findings: list[Finding]) -> dict[str, Any]:
                     "severity": f.severity.value,
                     "confidence": f.confidence,
                     "status": f.status.value,
+                    "occurrences": f.occurrences,
                 },
             }
         )
