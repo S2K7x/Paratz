@@ -16,6 +16,7 @@ prove -> fix -> retest loop.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
@@ -27,7 +28,8 @@ from .agents.sqli import InjectionPoint, SqliAgent
 from .audit import AuditLog
 from .findings import Finding, max_severity
 from .http import HttpClient, UrllibHttpClient
-from .llm.base import LLMProvider
+from .knowledge import IDOR_METHODOLOGY
+from .llm.base import LLMProvider, Message, Role
 from .llm.stub import StubProvider
 from .roe import Account, RulesOfEngagement
 from .sandbox.base import Sandbox
@@ -63,7 +65,9 @@ def injection_points(target: str) -> list[InjectionPoint]:
     return [InjectionPoint(url=base, param=name, value=value) for name, value in pairs]
 
 
-def idor_probes(target: str, accounts: list[Account]) -> list[IdorProbe]:
+def idor_probes(
+    target: str, accounts: list[Account], extra_params: list[str] | None = None
+) -> list[IdorProbe]:
     """Attacker/victim object-reference probes derived from the target.
 
     For every query parameter on the target (a candidate object reference) and
@@ -71,11 +75,21 @@ def idor_probes(target: str, accounts: list[Account]) -> list[IdorProbe]:
     reach each object the victim owns, using one of the attacker's own objects
     as the control. Needs at least two accounts, and each account must declare
     the object ids it owns. v0.3 probes the parameters already present on the
-    target URL; broader object-reference discovery lands with the crawler.
+    target URL; ``extra_params`` adds candidate reference parameter names the
+    model-guided step recovered (e.g. ``id`` on a URL that did not carry it),
+    probed on the target's base path. Broader discovery lands with the crawler.
     """
     if len(accounts) < 2:
         return []
     points = injection_points(target)
+    if extra_params:
+        parts = urlsplit(target)
+        base = parts._replace(query="").geturl()
+        existing = {p.param for p in points}
+        for name in extra_params:
+            if name not in existing:
+                points.append(InjectionPoint(url=base, param=name, value=""))
+                existing.add(name)
     probes: list[IdorProbe] = []
     for point in points:
         for attacker in accounts:
@@ -101,6 +115,43 @@ def idor_probes(target: str, accounts: list[Account]) -> list[IdorProbe]:
     return probes
 
 
+def _parse_param_names(reply: str) -> list[str]:
+    """Extract candidate parameter names from an untrusted model reply.
+
+    Accepts a bare JSON array or one embedded in prose/code fences, keeps only
+    string items that are safe query-parameter identifiers, and bounds their
+    length. Never raises — a malformed reply yields no names.
+    """
+    if not reply:
+        return []
+    text = reply.strip()
+    start, end = text.find("["), text.rfind("]")
+    if start == -1 or end == -1 or end <= start:
+        return []
+    try:
+        data = json.loads(text[start : end + 1])
+    except (ValueError, json.JSONDecodeError):
+        return []
+    if not isinstance(data, list):
+        return []
+    names: list[str] = []
+    for item in data:
+        if not isinstance(item, str):
+            continue
+        name = item.strip()
+        if _is_param_name(name) and name not in names:
+            names.append(name)
+    return names
+
+
+def _is_param_name(name: str) -> bool:
+    # A conservative query-parameter identifier: letters, digits and _-.[] only.
+    if not name or len(name) > 40:
+        return False
+    allowed = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.[]")
+    return all(c in allowed for c in name)
+
+
 class Coordinator:
     def __init__(
         self,
@@ -118,12 +169,49 @@ class Coordinator:
             max_requests_per_second=roe.max_requests_per_second
         )
 
+    # Cap on candidate reference parameter names the model may add for IDOR.
+    MAX_IDOR_PARAMS = 10
+
     def _model_routing(self) -> dict[str, str]:
         """A readable role -> model map for the audit log."""
         describe = getattr(self.provider, "describe", None)
         if callable(describe):
             return describe()
         return {"default": getattr(self.provider, "name", "unknown")}
+
+    def _suggest_idor_params(self, target: str, known_params: list[str]) -> list[str]:
+        """Ask the routed model which parameters look like object references.
+
+        Grounded in the IDOR methodology brief. The model only names parameters;
+        Paratz still probes them with the real object ids the authorized accounts
+        own, and the deterministic oracle proves any finding. Any error or junk
+        degrades to no extra parameters, so IDOR testing never depends on the
+        model being reachable.
+        """
+        messages = [
+            Message("system", IDOR_METHODOLOGY),
+            Message(
+                "user",
+                f"Request: {target}\n"
+                f"Parameters already seen: {known_params or 'none'}\n"
+                "Name the parameters most likely to be direct object references.",
+            ),
+        ]
+        try:
+            reply = self.provider.complete(messages, role=Role.worker("idor"))
+        except Exception as exc:  # noqa: BLE001 - a model fault must not stop proving
+            self.audit.record("idor_suggest_error", error=type(exc).__name__)
+            return []
+
+        known = set(known_params)
+        params: list[str] = []
+        for name in _parse_param_names(reply):
+            if name in known or name in params:
+                continue
+            params.append(name)
+            if len(params) >= self.MAX_IDOR_PARAMS:
+                break
+        return params
 
     def scan(self, target: str) -> RunResult:
         self.audit.record(
@@ -172,7 +260,22 @@ class Coordinator:
 
         # Authorization testing (IDOR) needs at least two authorized accounts
         # from the rules of engagement; with fewer, this stage is a no-op.
-        probes = idor_probes(target, self.roe.accounts)
+        # Model-guided object-reference discovery: only when IDOR will actually
+        # run (two or more authorized accounts), so we don't call the model for
+        # nothing. The model names candidate parameters; real ids and the oracle
+        # still do the proving.
+        extra_params: list[str] = []
+        if len(self.roe.accounts) >= 2:
+            known = [p.param for p in injection_points(target)]
+            extra_params = self._suggest_idor_params(target, known)
+            if extra_params:
+                self.audit.record(
+                    "idor_params",
+                    url=target,
+                    known=len(known),
+                    model_added=len(extra_params),
+                )
+        probes = idor_probes(target, self.roe.accounts, extra_params=extra_params)
         for probe in probes:
             worker = IdorAgent()
             self.audit.record(

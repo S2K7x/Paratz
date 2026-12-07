@@ -30,6 +30,27 @@ Distilled from:
   (MIT-licensed reference material; used as methodology, no code copied).
 
 Only the *technique* is reused — the booleans Paratz sends are its own,
-deterministic, and non-destructive by construction. See
+deterministic, and non-destructive by construction.
+
+## IDOR (`knowledge/idor.py`)
+
+Distilled from:
+
+- **OWASP WSTG** — Testing for Insecure Direct Object References
+  (WSTG-ATHZ-04), and **OWASP API Security Top 10** — API1:2023 Broken Object
+  Level Authorization (BOLA): the cross-account differential methodology.
+- **PortSwigger Web Security Academy** — Access control / IDOR: reference
+  manipulation and horizontal vs vertical access control.
+- **HackTricks** — IDOR: object-reference parameter naming and value shapes.
+- **PayloadsAllTheThings** — Insecure Direct Object References.
+
+Here the model only **names candidate object-reference parameters** (e.g. `id`,
+`user_id`, `doc`). It never invents an identifier or picks a victim: Paratz
+probes with the **real object ids the authorized accounts own** (from the rules
+of engagement), sends only read-only GETs, and the deterministic cross-account
+oracle proves any finding. The model widens *where to look*; it cannot forge a
+read, create a finding, or exclude a real candidate.
+
+See
 [docs/architecture.md](architecture.md) (“Model routing”) and
 [docs/adr/0007-model-routing.md](adr/0007-model-routing.md).

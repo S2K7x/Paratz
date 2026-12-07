@@ -7,6 +7,19 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- v0.4 (in progress) — **model-guided IDOR reference-parameter step, grounded in
+  methodology**. The coordinator's IDOR stage now asks the routed model (idor
+  role) which request parameters look like direct object references, using a
+  cited brief in `src/paratz/knowledge/idor.py` (OWASP WSTG-ATHZ-04 / API BOLA,
+  PortSwigger, HackTricks, PayloadsAllTheThings). This lets Paratz recover a
+  reference the URL did not carry (e.g. `id` on a bare `/profile`) and prove the
+  IDOR. **Safety:** the model only names parameters (sanitized to safe
+  identifiers, capped); Paratz still probes with the **real object ids the
+  authorized accounts own**, sends only read-only GETs, and the deterministic
+  cross-account oracle proves every finding — so the model cannot forge a victim
+  id, invent a finding, or turn a safe endpoint into a false positive (all
+  covered by tests). The model is only consulted when two or more accounts make
+  IDOR runnable; offline (empty stub) behaviour is unchanged.
 - v0.4 (in progress) — **model-guided SQLi payload step, grounded in
   methodology**. The `SqliAgent` now asks the routed model (sqli role) which
   injection *context shapes* to try, using a curated best-practice brief in

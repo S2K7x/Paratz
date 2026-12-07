@@ -99,6 +99,13 @@ the call with the agent's role so routing picks the right model. The model
   non-destructive `1=1`/`1=2` boolean differential. So the model can prioritize
   real techniques, but cannot emit destructive SQL, and the deterministic oracle
   still does all the proving — the model cannot manufacture a false positive.
+- The IDOR stage (in the coordinator) asks which parameters look like *object
+  references* worth probing (`knowledge/idor.py`, from OWASP WSTG/BOLA /
+  PortSwigger / HackTricks / PayloadsAllTheThings). The model only names
+  parameters; **Paratz probes them with the real object ids the authorized
+  accounts own** and the cross-account oracle proves any finding. This lets the
+  model recover a reference the URL did not expose (e.g. `id`), yet it cannot
+  forge a victim id, create a finding, or exclude a real candidate.
 
 This is the trust split that lets a cheap local model be useful safely: it
 widens and orders the search; code bounds it and validators prove it. See
