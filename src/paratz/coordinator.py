@@ -118,12 +118,20 @@ class Coordinator:
             max_requests_per_second=roe.max_requests_per_second
         )
 
+    def _model_routing(self) -> dict[str, str]:
+        """A readable role -> model map for the audit log."""
+        describe = getattr(self.provider, "describe", None)
+        if callable(describe):
+            return describe()
+        return {"default": getattr(self.provider, "name", "unknown")}
+
     def scan(self, target: str) -> RunResult:
         self.audit.record(
             "run_start",
             target=target,
             authorized_by=self.roe.authorized_by,
             impact_level=self.roe.impact_level.value,
+            models=self._model_routing(),
         )
         decision = self.roe.scope.authorize(target)
         if not decision.allowed:
@@ -145,13 +153,14 @@ class Coordinator:
         for point in points:
             # Spawn a fresh worker per injection point: ephemeral, single
             # objective, no state carried from the previous one.
+            worker = SqliAgent()
             self.audit.record(
                 "worker_spawn",
                 objective=SqliAgent.objective,
+                role=worker.role,
                 url=point.url,
                 param=point.param,
             )
-            worker = SqliAgent()
             found = worker.run_point(ctx, point)
             self.audit.record(
                 "worker_done",
@@ -165,15 +174,16 @@ class Coordinator:
         # from the rules of engagement; with fewer, this stage is a no-op.
         probes = idor_probes(target, self.roe.accounts)
         for probe in probes:
+            worker = IdorAgent()
             self.audit.record(
                 "worker_spawn",
                 objective=IdorAgent.objective,
+                role=worker.role,
                 url=probe.url,
                 param=probe.param,
                 attacker=probe.attacker.name,
                 victim=probe.victim.name,
             )
-            worker = IdorAgent()
             found = worker.run_probe(ctx, probe)
             self.audit.record(
                 "worker_done",

@@ -7,6 +7,18 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- v0.4 (in progress) — **per-task model routing** (ADR-0007). Each task role
+  (coordinator, `worker:<class>`, code) can run on its own model: a strong hosted
+  model such as Claude as the "head" (coordinator), cheaper local models as the
+  workers. A `RoutingProvider` resolves exact role → family → default; a
+  LiteLLM-backed provider (lazy-imported, optional `[llm]` extra) reaches any
+  model. Configure with a `paratz.models.json` file (`paratz init-models`,
+  `scan --models`) or `PARATZ_*` env vars; `paratz models` shows the routing.
+  **API keys are read from the environment, never stored in the config.** With
+  nothing configured Paratz still runs fully offline on the deterministic stub —
+  powering up with a hosted model is strictly optional. The chosen routing is
+  recorded in the audit log. Also recorded a proposed MCP control surface
+  (ADR-0008, not yet built).
 - v0.3 (in progress) — IDOR slice: a deterministic **cross-account differential
   validator** for insecure direct object references (CWE-639). It proves the
   flaw only when an attacker account reads a victim account's object

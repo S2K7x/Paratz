@@ -19,6 +19,8 @@ from pathlib import Path
 from . import __version__
 from .coordinator import Coordinator
 from .findings import Severity, max_severity
+from .llm import build_provider
+from .llm import write_template as write_models_template
 from .report import to_markdown
 from .roe import RulesOfEngagement, write_template
 from .sarif import to_sarif
@@ -40,6 +42,38 @@ def _cmd_init_roe(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_init_models(args: argparse.Namespace) -> int:
+    out = Path(args.out)
+    if out.exists() and not args.force:
+        print(f"refusing to overwrite existing {out} (use --force)", file=sys.stderr)
+        return 1
+    write_models_template(out)
+    print(f"wrote model-routing template to {out}")
+    print("Edit it to pick your models, then scan with: paratz scan ... --models " + str(out))
+    print("API keys are read from the environment (e.g. ANTHROPIC_API_KEY), never this file.")
+    print("Delete the file (or omit --models) to run fully offline.")
+    return 0
+
+
+def _cmd_models(args: argparse.Namespace) -> int:
+    """Show which model each task role resolves to, without running a scan."""
+    try:
+        provider = build_provider(models_path=args.models)
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"invalid models config: {exc}", file=sys.stderr)
+        return 2
+    describe = getattr(provider, "describe", None)
+    routing = describe() if callable(describe) else {"default": getattr(provider, "name", "?")}
+    source = args.models or "environment / offline default"
+    print(f"model routing (source: {source}):")
+    for role, model in routing.items():
+        print(f"  {role:<16} -> {model}")
+    if routing == {"default": "stub"}:
+        print("\nRunning fully offline (deterministic stub, no API key).")
+        print("Power it up: set PARATZ_COORDINATOR_MODEL, or 'paratz init-models'.")
+    return 0
+
+
 def _cmd_scan(args: argparse.Namespace) -> int:
     try:
         roe = RulesOfEngagement.load(args.roe)
@@ -54,7 +88,15 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    coordinator = Coordinator(roe=roe, audit_path=out_dir / "audit.jsonl")
+    try:
+        provider = build_provider(models_path=args.models)
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"invalid models config: {exc}", file=sys.stderr)
+        return 2
+
+    coordinator = Coordinator(
+        roe=roe, audit_path=out_dir / "audit.jsonl", provider=provider
+    )
     result = coordinator.scan(args.target)
 
     (out_dir / "report.md").write_text(to_markdown(result), encoding="utf-8")
@@ -93,9 +135,23 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--force", action="store_true")
     p_init.set_defaults(func=_cmd_init_roe)
 
+    p_initm = sub.add_parser("init-models", help="write a model-routing template")
+    p_initm.add_argument("--out", default="paratz.models.json")
+    p_initm.add_argument("--force", action="store_true")
+    p_initm.set_defaults(func=_cmd_init_models)
+
+    p_models = sub.add_parser("models", help="show which model each task role uses")
+    p_models.add_argument("--models", default=None, help="model-routing config file")
+    p_models.set_defaults(func=_cmd_models)
+
     p_scan = sub.add_parser("scan", help="scan an authorized target")
     p_scan.add_argument("--target", required=True, help="target URL (must be in scope)")
     p_scan.add_argument("--roe", default="paratz.roe.json", help="rules of engagement file")
+    p_scan.add_argument(
+        "--models",
+        default=None,
+        help="model-routing config file (omit to use PARATZ_* env or offline stub)",
+    )
     p_scan.add_argument("--out-dir", default="paratz-out", help="output directory")
     p_scan.add_argument(
         "--fail-on",

@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ..findings import Finding, Severity, Status
+from ..llm.base import Role
 from ..roe import Account
 from ..validators.idor import IdorValidator
 from .base import Agent, AgentContext
@@ -29,6 +30,7 @@ class IdorProbe:
 
 class IdorAgent(Agent):
     objective = "prove or refute an IDOR between two accounts at one object reference"
+    role = Role.worker("idor")
 
     def run(self, ctx: AgentContext, target: str) -> dict:
         raise NotImplementedError("IdorAgent.run_probe is the entry point; see Coordinator")

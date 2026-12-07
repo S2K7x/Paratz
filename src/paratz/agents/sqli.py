@@ -13,6 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ..findings import Finding, Severity, Status
+from ..llm.base import Role
 from ..validators.sqli import SqliValidator
 from .base import Agent, AgentContext
 
@@ -26,6 +27,7 @@ class InjectionPoint:
 
 class SqliAgent(Agent):
     objective = "prove or refute SQL injection at one injection point"
+    role = Role.worker("sqli")
 
     def run(self, ctx: AgentContext, target: str) -> dict:
         raise NotImplementedError("SqliAgent.run_point is the entry point; see Coordinator")

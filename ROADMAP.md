@@ -16,7 +16,9 @@ High-level direction. Details and gates are in `docs/DEVELOPMENT-PLAN.md`.
 - v0.2: coordinator + ephemeral workers; first class (SQLi) proven end to end
   with a deterministic validator + report.
 - v0.3: IDOR (A/B accounts) and XSS (headless browser); consensus; dedup.
-- v0.4: full guardrails (command checker, impact levels, kill switch).
+- v0.4: per-task model routing (optional hosted "head" model such as Claude +
+  local workers; offline by default); full guardrails (command checker, impact
+  levels, kill switch); proposed MCP control surface (ADR-0008).
 - v0.5: white-box (source + live reconciliation, Shannon-style).
 - v0.6: SARIF/GitHub Action/severity gate; fix re-test by replaying the PoC.
 - v0.7: advanced auth (TOTP/OTP/SSO), memory, editable threat model.

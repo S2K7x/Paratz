@@ -23,6 +23,33 @@ PYTHONPATH=src python -m paratz init-roe
 PYTHONPATH=src python -m paratz scan --target http://localhost/ --roe paratz.roe.json
 ```
 
+### Models (optional — runs offline by default)
+
+Out of the box Paratz uses a deterministic offline stub: no API key, nothing to
+install. To do real reasoning you route each task to a model. The coordinator is
+the **head** (give it a strong model such as Claude if you like); the workers are
+the **departments** (cheap local models are fine — a deterministic validator
+proves every finding regardless). API keys are read from the environment, never
+stored in config.
+
+```bash
+# see the current routing (offline stub unless configured)
+PYTHONPATH=src python -m paratz models
+
+# simplest "power up": a strong head, workers stay local/offline
+export ANTHROPIC_API_KEY=...            # read from the environment, never stored
+export PARATZ_COORDINATOR_MODEL=anthropic/claude-opus-4-20250514
+PYTHONPATH=src python -m paratz scan --target http://localhost/ --roe paratz.roe.json
+
+# full control: a config file mapping each role to a model
+PYTHONPATH=src python -m paratz init-models   # writes paratz.models.json
+PYTHONPATH=src python -m paratz scan --target http://localhost/ --roe paratz.roe.json --models paratz.models.json
+```
+
+Install the model backend with `pip install 'paratz[llm]'` (LiteLLM — any
+provider, incl. local Ollama/vLLM). See
+[docs/adr/0007-model-routing.md](docs/adr/0007-model-routing.md).
+
 Only test systems you are authorized to test — see [RESPONSIBLE_USE.md](RESPONSIBLE_USE.md).
 Paratz refuses to run without a rules-of-engagement file and enforces its scope
 (deny-by-default) in code.
@@ -50,7 +77,8 @@ market, legal, and the merge matrix). Start with
 
 ```
 src/paratz/        core package (coordinator, scope, roe, findings, sarif, audit, http)
-  llm/             model-agnostic provider interface (+ offline stub)
+  llm/             model-agnostic provider interface: per-task routing (head vs
+                   workers), LiteLLM backend, offline stub, config/env builder
   sandbox/         isolated tool execution (+ safe no-op)
   agents/          worker agents (mapper, sqli)
   validators/      deterministic prove-before-report checks (sqli)

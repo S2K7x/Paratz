@@ -51,8 +51,13 @@ Rationale and sources are in `research/03-architecture-and-techniques.md` and
 - **Sandbox** (`sandbox/`): isolated execution for tools. Target: ephemeral
   Docker container, repo mounted read-only, no host Docker socket, egress
   filtered to scope. v0.1: `NoopSandbox` (runs nothing).
-- **LLM provider** (`llm/`): model-agnostic interface; per-task routing later.
-  v0.1: `StubProvider` (offline).
+- **LLM provider** (`llm/`): model-agnostic interface with **per-task routing**
+  (ADR-0007). A `RoutingProvider` sends each task role to its own model — a
+  strong model such as Claude as the *head* (coordinator), cheaper local models
+  as the *workers* — resolving exact role → family → default. A LiteLLM-backed
+  provider (lazy-imported) reaches any model; keys come from the environment, not
+  the config. The default is the offline `StubProvider`, so the core still runs
+  with no API key. See `llm/config.py` (`build_provider`).
 - **Scope / RoE** (`scope.py`, `roe.py`): deny-by-default authorization enforced
   in code.
 - **Findings / SARIF / report / audit** (`findings.py`, `sarif.py`,
@@ -64,5 +69,30 @@ Rationale and sources are in `research/03-architecture-and-techniques.md` and
 2. **Break work into verifiable steps**, each checked (XBOW).
 3. **Deterministic validation**, not an LLM, confirms exploitability.
 4. **Scope enforced in code**, before any agent acts — not just in a prompt.
-5. **Model-agnostic**; local open-weight models must work.
-6. **Everything audited.**
+5. **Model-agnostic**; local open-weight models must work. A stronger hosted
+   model (the "head") is an **optional** upgrade routed per task, never required
+   — the core runs offline on the stub.
+6. **Everything audited** (the model routing included).
+
+## Model routing: the "head" and the "departments"
+
+The enterprise analogy maps directly onto the components above:
+
+```
+   coordinator  = the head of the agency   -> role "coordinator"  (put Claude here, optionally)
+   worker:sqli  = the SQLi department       -> role "worker:sqli"
+   worker:idor  = the IDOR department       -> role "worker:idor"  (falls back to "worker")
+   validators   = QA that signs off         -> deterministic, no model
+```
+
+The head plans and judges; the departments grind one objective each. Because a
+**deterministic validator** proves every finding, a cheap local worker is safe to
+use — a weak idea simply fails to prove. Routing is pure config:
+
+- Fully offline (default): nothing set → the deterministic stub, no API key.
+- Power up the head: `PARATZ_COORDINATOR_MODEL=anthropic/claude-...` (workers stay
+  local/offline).
+- Full control: a `paratz.models.json` file mapping each role to a model.
+
+See `paratz models` for the live routing and ADR-0007 for the rationale. Driving
+Paratz *from outside* over MCP is a separate, proposed surface (ADR-0008).

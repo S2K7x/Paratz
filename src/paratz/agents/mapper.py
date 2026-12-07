@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import ClassVar
 from urllib.parse import urljoin, urlsplit
 
+from ..llm.base import Role
 from .base import Agent, AgentContext
 
 
@@ -17,6 +18,7 @@ class MapperAgent(Agent):
     """
 
     objective = "map the authorized target surface"
+    role = Role.worker("recon")
 
     DEFAULT_PATHS: ClassVar[list[str]] = [
         "/",

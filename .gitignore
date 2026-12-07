@@ -14,6 +14,7 @@ paratz-out/
 *.sarif
 audit.jsonl
 paratz.roe.json
+paratz.models.json
 
 # Tooling
 .pytest_cache/

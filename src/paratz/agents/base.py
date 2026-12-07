@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from ..audit import AuditLog
 from ..http import HttpClient
-from ..llm.base import LLMProvider
+from ..llm.base import LLMProvider, Message, Role
 from ..roe import RulesOfEngagement
 from ..sandbox.base import Sandbox
 
@@ -28,11 +28,22 @@ class AgentContext:
         )
         return decision.allowed
 
+    def ask(self, messages: list[Message], *, role: str = Role.DEFAULT) -> str:
+        """Query the LLM for this ``role``, so routing picks the right model.
+
+        The reply is still only a hint: a finding is reported only once a
+        deterministic validator proves it, whatever model produced the idea.
+        """
+        return self.provider.complete(messages, role=role)
+
 
 class Agent(abc.ABC):
     """A short-lived worker with a single objective."""
 
     objective: str = "abstract"
+    # The task role this agent's LLM calls are routed by (see llm.Role). Workers
+    # override it so each department can run on its own model.
+    role: str = Role.WORKER
 
     @abc.abstractmethod
     def run(self, ctx: AgentContext, target: str) -> dict:
