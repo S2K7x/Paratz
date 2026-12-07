@@ -82,6 +82,7 @@ src/paratz/        core package (coordinator, scope, roe, findings, sarif, audit
   sandbox/         isolated tool execution (+ safe no-op)
   agents/          worker agents (mapper, sqli)
   validators/      deterministic prove-before-report checks (sqli)
+  knowledge/       cited methodology briefs that ground the model (sqli)
 tests/             standard-library unit tests (+ in-process vulnerable fixture)
 docs/              PRD, architecture, ADRs, threat model, plan
 ```

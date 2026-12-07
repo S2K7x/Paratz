@@ -7,6 +7,21 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- v0.4 (in progress) — **model-guided SQLi payload step, grounded in
+  methodology**. The `SqliAgent` now asks the routed model (sqli role) which
+  injection *context shapes* to try, using a curated best-practice brief in
+  `src/paratz/knowledge/sqli.py` distilled from OWASP WSTG, PortSwigger,
+  HackTricks and PayloadsAllTheThings (see
+  [docs/methodology-sources.md](docs/methodology-sources.md)). **Safety by
+  construction:** the model only picks a (boundary, terminator) shape from a
+  whitelist; Paratz builds the probe, always as the non-destructive `1=1`/`1=2`
+  boolean differential, so no model output — however adversarial — can introduce
+  destructive SQL (verified by a test that feeds a `DROP TABLE` boundary and
+  confirms it is dropped). The deterministic oracle still does all proving, so
+  the model cannot create a false positive. Defaults always run first, so offline
+  behaviour is unchanged. New offline tests cover shape parsing, the whitelist,
+  the cap, proving via a model-only comment-style context, and the safe-endpoint
+  guarantee.
 - v0.4 (in progress) — **first live model call**: the `MapperAgent` now calls
   `ctx.ask(...)` with the recon role to ask the routed model for extra likely
   paths, proving the routing end to end. The model only *suggests*: every

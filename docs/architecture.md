@@ -86,11 +86,23 @@ The enterprise analogy maps directly onto the components above:
 ```
 
 Agents reach the routed model through `ctx.ask(messages, role=...)`, which tags
-the call with the agent's role so routing picks the right model. The first live
-use is `MapperAgent`: it asks the recon model for extra paths, but **every
-suggestion passes the deny-by-default scope check in code** before it is kept —
-the model proposes, code disposes. This is principle #4 in action: a model can
-never widen scope.
+the call with the agent's role so routing picks the right model. The model
+**proposes, code disposes**, two ways so far:
+
+- `MapperAgent` (recon) asks for extra paths, but **every suggestion passes the
+  deny-by-default scope check in code** before it is kept — a model can never
+  widen scope (principle #4).
+- `SqliAgent` asks which injection *context shapes* to try, grounded in a cited
+  methodology brief (`knowledge/sqli.py`, from OWASP WSTG / PortSwigger /
+  HackTricks / PayloadsAllTheThings). The model only picks a (boundary,
+  terminator) shape from a whitelist; **Paratz builds the probe**, always the
+  non-destructive `1=1`/`1=2` boolean differential. So the model can prioritize
+  real techniques, but cannot emit destructive SQL, and the deterministic oracle
+  still does all the proving — the model cannot manufacture a false positive.
+
+This is the trust split that lets a cheap local model be useful safely: it
+widens and orders the search; code bounds it and validators prove it. See
+[methodology-sources.md](methodology-sources.md).
 
 The head plans and judges; the departments grind one objective each. Because a
 **deterministic validator** proves every finding, a cheap local worker is safe to

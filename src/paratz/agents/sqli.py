@@ -10,11 +10,13 @@ finding is born EXPLOITED or not at all.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 
 from ..findings import Finding, Severity, Status
-from ..llm.base import Role
-from ..validators.sqli import SqliValidator
+from ..knowledge import SQLI_METHODOLOGY
+from ..llm.base import Message, Role
+from ..validators.sqli import SqliValidator, _Context, _contexts, build_context
 from .base import Agent, AgentContext
 
 
@@ -29,8 +31,55 @@ class SqliAgent(Agent):
     objective = "prove or refute SQL injection at one injection point"
     role = Role.worker("sqli")
 
+    # Cap on how many contexts the model may add on top of the defaults.
+    MAX_MODEL_CONTEXTS = 8
+
     def run(self, ctx: AgentContext, target: str) -> dict:
         raise NotImplementedError("SqliAgent.run_point is the entry point; see Coordinator")
+
+    def _model_contexts(self, ctx: AgentContext, point: InjectionPoint) -> list[_Context]:
+        """Ask the routed model which context shapes to try, grounded in method.
+
+        The model returns only (boundary, terminator) *shapes*; Paratz builds the
+        actual boolean probes via ``build_context``, so the payloads are safe by
+        construction. Any error or junk degrades to no extra contexts — the
+        deterministic defaults always run regardless.
+        """
+        messages = [
+            Message("system", SQLI_METHODOLOGY),
+            Message(
+                "user",
+                f"Injection point: parameter {point.param!r} at {point.url}\n"
+                f"Baseline value: {point.value!r}\n"
+                "Choose the context shapes to try, best first.",
+            ),
+        ]
+        try:
+            reply = ctx.ask(messages, role=self.role)
+        except Exception as exc:  # noqa: BLE001 - a model fault must not stop proving
+            ctx.audit.record("sqli_suggest_error", error=type(exc).__name__)
+            return []
+
+        shapes = _parse_shapes(reply)
+        contexts: list[_Context] = []
+        seen: set[tuple[str, str]] = set()
+        for shape in shapes:
+            built = build_context(
+                point.value,
+                boundary=shape.get("boundary", ""),
+                terminator=shape.get("terminator", ""),
+                name=str(shape.get("name", "")),
+            )
+            if built is None:
+                continue
+            key = (built.true_payload, built.false_payload)
+            if key in seen:
+                continue
+            seen.add(key)
+            contexts.append(built)
+            if len(contexts) >= self.MAX_MODEL_CONTEXTS:
+                break
+        return contexts
 
     def run_point(self, ctx: AgentContext, point: InjectionPoint) -> list[Finding]:
         if ctx.http is None:
@@ -51,8 +100,27 @@ class SqliAgent(Agent):
             )
             return []
 
+        # Defaults always run first (deterministic, offline-safe); the model may
+        # append prioritized extra contexts, each still a boolean differential.
+        contexts = _contexts(point.value)
+        extra = self._model_contexts(ctx, point)
+        seen = {(c.true_payload, c.false_payload) for c in contexts}
+        for c in extra:
+            if (c.true_payload, c.false_payload) not in seen:
+                contexts.append(c)
+        if extra:
+            ctx.audit.record(
+                "sqli_contexts",
+                url=point.url,
+                param=point.param,
+                defaults=len(_contexts(point.value)),
+                model_added=len(extra),
+            )
+
         validator = SqliValidator()
-        result = validator.validate(ctx.http, point.url, point.param, point.value)
+        result = validator.validate(
+            ctx.http, point.url, point.param, point.value, contexts=contexts
+        )
         ctx.audit.record(
             "validate",
             vuln_class=validator.vuln_class,
@@ -85,3 +153,25 @@ class SqliAgent(Agent):
             evidence=result.evidence,
         )
         return [finding]
+
+
+def _parse_shapes(reply: str) -> list[dict]:
+    """Extract a list of context-shape dicts from an untrusted model reply.
+
+    Accepts a bare JSON array or one embedded in prose/code fences. Returns only
+    dict items; invalid shapes are filtered later by ``build_context`` against
+    its whitelists. Never raises — a malformed reply yields no shapes.
+    """
+    if not reply:
+        return []
+    text = reply.strip()
+    start, end = text.find("["), text.rfind("]")
+    if start == -1 or end == -1 or end <= start:
+        return []
+    try:
+        data = json.loads(text[start : end + 1])
+    except (ValueError, json.JSONDecodeError):
+        return []
+    if not isinstance(data, list):
+        return []
+    return [item for item in data if isinstance(item, dict)]

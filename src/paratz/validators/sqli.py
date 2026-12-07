@@ -54,11 +54,49 @@ class _Context:
     false_payload: str
 
 
+# The model-guided step may only pick a context SHAPE from these whitelists.
+# Paratz builds the probe payloads itself, always as the harmless 1=1 / 1=2
+# boolean differential — so no model output can introduce destructive SQL.
+ALLOWED_BOUNDARIES = frozenset({"", "'", '"', ")", "')", '")', "'))", "`"})
+ALLOWED_TERMINATORS = frozenset({"", "-- -", "--", "#", "/*"})
+
+
 def _contexts(value: str) -> list[_Context]:
+    """The deterministic default contexts, tried when nothing else is supplied."""
     return [
         _Context("numeric", f"{value} AND 1=1", f"{value} AND 1=2"),
         _Context("string", f"{value}' AND '1'='1", f"{value}' AND '1'='2"),
     ]
+
+
+def build_context(
+    value: str, boundary: str, terminator: str, name: str = ""
+) -> _Context | None:
+    """Build one boolean-differential context from a (boundary, terminator) shape.
+
+    Returns ``None`` if the shape is not in the whitelist or cannot form a
+    well-balanced probe. The injected condition is always ``1=1`` / ``1=2``.
+    """
+    if boundary not in ALLOWED_BOUNDARIES or terminator not in ALLOWED_TERMINATORS:
+        return None
+
+    if terminator:
+        # Comment style: break out, inject the boolean, comment out the rest.
+        true = f"{value}{boundary} AND 1=1{terminator}"
+        false = f"{value}{boundary} AND 1=2{terminator}"
+    elif boundary == "":
+        true, false = f"{value} AND 1=1", f"{value} AND 1=2"
+    elif boundary == "'":
+        true, false = f"{value}' AND '1'='1", f"{value}' AND '1'='2"
+    elif boundary == '"':
+        true, false = f'{value}" AND "1"="1', f'{value}" AND "1"="2'
+    else:
+        # A parenthesis/compound boundary cannot be re-balanced without a
+        # comment terminator; skip rather than emit malformed SQL.
+        return None
+
+    label = name.strip() or f"{boundary or 'numeric'} {terminator}".strip()
+    return _Context(label, true, false)
 
 
 def _same(a: HttpResponse, b: HttpResponse) -> bool:
@@ -80,10 +118,18 @@ class SqliValidator(Validator):
         url: str,
         param: str,
         baseline_value: str,
+        contexts: list[_Context] | None = None,
     ) -> ValidationResult:
+        """Prove or refute injection at ``param``.
+
+        ``contexts`` is the ordered list of context shapes to try; when omitted,
+        the deterministic defaults (numeric + single-quoted string) are used. The
+        model-guided step passes a wider, prioritized list here — but every
+        context is still only a boolean differential, and proof is unchanged.
+        """
         baseline = http.get(url, {param: baseline_value})
 
-        for ctx in _contexts(baseline_value):
+        for ctx in contexts or _contexts(baseline_value):
             true_resp = http.get(url, {param: ctx.true_payload})
             false_resp = http.get(url, {param: ctx.false_payload})
 
