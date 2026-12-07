@@ -7,6 +7,14 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- v0.4 (in progress) — **first live model call**: the `MapperAgent` now calls
+  `ctx.ask(...)` with the recon role to ask the routed model for extra likely
+  paths, proving the routing end to end. The model only *suggests*: every
+  suggested path is sanitized (full URLs reduced to a path, junk/prose dropped,
+  count capped) and run through the deny-by-default scope check in code, so a
+  wrong, confused, or adversarial reply can never pull the mapper off-target. A
+  provider error degrades to the deterministic default list. Offline (empty stub
+  reply) behaviour is unchanged. Covered by new offline tests.
 - v0.4 (in progress) — **per-task model routing** (ADR-0007). Each task role
   (coordinator, `worker:<class>`, code) can run on its own model: a strong hosted
   model such as Claude as the "head" (coordinator), cheaper local models as the

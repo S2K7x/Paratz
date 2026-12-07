@@ -85,6 +85,13 @@ The enterprise analogy maps directly onto the components above:
    validators   = QA that signs off         -> deterministic, no model
 ```
 
+Agents reach the routed model through `ctx.ask(messages, role=...)`, which tags
+the call with the agent's role so routing picks the right model. The first live
+use is `MapperAgent`: it asks the recon model for extra paths, but **every
+suggestion passes the deny-by-default scope check in code** before it is kept —
+the model proposes, code disposes. This is principle #4 in action: a model can
+never widen scope.
+
 The head plans and judges; the departments grind one objective each. Because a
 **deterministic validator** proves every finding, a cheap local worker is safe to
 use — a weak idea simply fails to prove. Routing is pure config:
