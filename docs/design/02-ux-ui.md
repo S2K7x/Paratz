@@ -143,21 +143,45 @@ Everything that makes a finding trustworthy, on one page:
 
 ---
 
-## 3. Visual language
+## 3. Visual language — "technical blueprint" (DOSS-inspired)
 
-Deliberately **not** a slick commercial SaaS. Paratz should read as a serious,
-honest, open tool — closer to a well-made dev tool than a security marketing site.
+Direction chosen from reference (2026-12-07): a **blueprint / HUD** aesthetic —
+black canvas, engineering guides, isometric wireframes, mono labels. Deliberately
+**not** a slick commercial SaaS; it reads as a precise instrument. The clickable
+[`mockup.html`](mockup.html) is the source of truth for this section.
 
-- **Tone:** calm, factual, evidence-first. No "AI magic", no fear-selling.
-- **Colour:** a dark technical base; severity uses a restrained, accessible scale
-  (not alarm-red everywhere). Proven = a confident accent; dropped = muted grey.
-  Follow the dataviz/accessibility rules (WCAG AA contrast) for any chart or bar.
-- **Typography:** monospace for anything that is evidence (requests, PoCs, logs);
-  a clean sans for chrome. Evidence always looks like evidence.
-- **The recurring motif:** every finding card carries a small **"proven" seal**
-  with the reproduction count (3/3). It is the brand.
-- **Density:** the TUI and the web UI share a layout grammar — coverage bars,
-  worker rows, the proven/dropped split — so moving between them is seamless.
+- **Canvas & frame.** Near-pure black (`#000`/`#060708`). Content floats in a
+  **framed column** with hairline borders and a faint **blueprint grid + crosshair
+  ticks** behind everything (masked to fade at the edges). The frame reads as a
+  schematic, not a page.
+- **HUD chrome.** Fixed **monospace corner labels** in the margins: brand top-left
+  (`PARATZ` / `AI PENTESTER` / `PROVE BEFORE REPORT`), status top-right
+  (`LOCAL · SELF-HOSTED` — our inversion of DOSS's "GLOBAL"), and a live **section
+  marker** bottom-left that tracks the current screen.
+- **Typography.** A geometric grotesque (**Space Grotesk**) for display headings;
+  **Space Mono**, uppercase and letter-spaced, for *every* technical label, nav
+  item, chip, request, PoC and log. Evidence always looks like evidence.
+- **Motif — the isometric wireframe cube.** DOSS's hero object maps perfectly to
+  Paratz's **sandbox/container** idea; it (and the cube-glyph logo) is the brand
+  mark. Supported by **numbered black chips** (`01 MAP · 02 ATTACK · 03 PROVE ·
+  04 REPORT`) for the pipeline.
+- **Colour — mono + one spot accent.** Overwhelmingly black / white / grey, with a
+  **single restrained accent (muted green) reserved for `PROVEN`** — mirroring
+  DOSS's lone blue cube. Severity uses small, muted tonal dots, never alarm-red
+  everywhere. WCAG AA contrast for any meter or chart.
+- **Light/dark rhythm.** Sections alternate black and **cream**, exactly as DOSS
+  does. We assign the cream (illuminated) treatment to the **Threat-model /
+  consent screen** — the one human-in-the-loop moment is literally the lit screen.
+- **The seal.** Every proven finding carries a mono **`PROVEN · 3/3` seal**, and
+  the proof block is drawn with crosshair corner ticks. It is the recurring brand
+  gesture.
+- **Density & parity.** The TUI (§1) and the web UI share one grammar — segmented
+  coverage meters, mono worker rows, the proven/dropped split — so moving between
+  terminal and browser is seamless.
+
+> Note: this replaces the earlier "well-made dev tool" sketch. The *principles*
+> (evidence-first, no vanity metrics, no fear-selling, honesty about dropped
+> findings) are unchanged — only the visual skin is now the blueprint/HUD system.
 
 ---
 

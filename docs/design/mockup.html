@@ -3,345 +3,409 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Paratz — UI mockup (local web viewer)</title>
+<title>Paratz — UI mockup (DOSS-inspired)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
 <style>
   :root{
-    --bg:#0e1117; --panel:#161b22; --panel2:#1c232d; --line:#2a323d;
-    --ink:#e6edf3; --muted:#8b98a6; --faint:#5b6673;
-    --accent:#4ea1ff;            /* calm technical blue = Paratz / proven */
-    --proven:#3fb950;            /* confident green seal */
-    --hi:#e3843a; --med:#d1a73a; --low:#6e7681;
-    --crit:#db5a5a;
-    --mono:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace;
-    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    --black:#000; --bg:#060708; --panel:#0c0e10; --panel2:#121519; --cream:#e9e5dd; --cream2:#dfdace;
+    --ink:#f2f0ea; --on-cream:#14120e; --on-cream-mut:#4b463d;
+    --muted:#8b9199; --faint:#565c63; --ghost:#2b3137;
+    --line:rgba(255,255,255,.09); --line2:rgba(255,255,255,.16); --dash:rgba(255,255,255,.12);
+    --proven:#57bd6a;                      /* the single spot accent = PROVEN */
+    --hi:#d98a4a; --med:#cbb15a; --crit:#d1584f; --low:#6a7077;
+    --mono:"Space Mono",ui-monospace,Menlo,Consolas,monospace;
+    --disp:"Space Grotesk",-apple-system,"Segoe UI",Arial,sans-serif;
   }
   *{box-sizing:border-box}
-  body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:14px;line-height:1.5}
-  code,.mono{font-family:var(--mono)}
-  a{color:var(--accent);text-decoration:none}
+  html,body{margin:0;background:var(--black);color:var(--ink);font-family:var(--disp);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased}
+  .mono{font-family:var(--mono)}
+  /* blueprint grid + crosshairs, fixed behind everything */
+  body::before{
+    content:"";position:fixed;inset:0;z-index:0;pointer-events:none;
+    background-image:
+      linear-gradient(var(--line) 1px,transparent 1px),
+      linear-gradient(90deg,var(--line) 1px,transparent 1px);
+    background-size:132px 132px;opacity:.5;
+    -webkit-mask-image:radial-gradient(circle at 50% 38%,#000 55%,transparent 100%);
+            mask-image:radial-gradient(circle at 50% 38%,#000 55%,transparent 100%);
+  }
+  body::after{
+    content:"";position:fixed;inset:0;z-index:0;pointer-events:none;opacity:.5;
+    background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='132' height='132'><g stroke='%23ffffff' stroke-opacity='0.22' stroke-width='1'><line x1='0' y1='0' x2='9' y2='0'/><line x1='0' y1='0' x2='0' y2='9'/></g></svg>");
+    background-position:5px 5px;
+  }
 
-  .app{display:grid;grid-template-columns:232px 1fr;min-height:100vh}
+  /* ───── fixed HUD chrome in the margins ───── */
+  .hud{position:fixed;z-index:40;font-family:var(--mono);font-size:11px;letter-spacing:.14em;color:var(--ink);text-transform:uppercase;pointer-events:none}
+  .hud.tl{top:20px;left:24px;display:flex;gap:44px}
+  .hud.tl .sub{color:var(--muted);line-height:1.6}
+  .hud.tr{top:20px;right:26px;color:var(--muted)}
+  .hud.bl{bottom:20px;left:24px;color:var(--muted)}
+  .hud b{font-weight:700;letter-spacing:.2em}
+
+  /* ───── app frame ───── */
+  .wrap{position:relative;z-index:2;max-width:1180px;margin:0 auto;padding:62px 22px 40px;min-height:100vh}
+  .frame{display:grid;grid-template-columns:210px 1fr;border:1px solid var(--line2);background:linear-gradient(180deg,rgba(12,14,16,.72),rgba(6,7,8,.72));backdrop-filter:blur(2px)}
   /* sidebar */
-  .side{background:var(--panel);border-right:1px solid var(--line);padding:18px 14px;display:flex;flex-direction:column;gap:4px}
-  .brand{display:flex;align-items:center;gap:10px;padding:4px 8px 16px;border-bottom:1px solid var(--line);margin-bottom:12px}
-  .logo{width:30px;height:30px;border-radius:7px;background:linear-gradient(135deg,var(--accent),#2b6cb0);display:grid;place-items:center;font-weight:800;color:#fff;font-size:16px}
-  .brand b{font-size:16px;letter-spacing:.2px}
-  .brand span{display:block;color:var(--faint);font-size:11px;font-weight:400}
-  .nav{display:flex;flex-direction:column;gap:2px;margin-top:4px}
-  .nav button{all:unset;cursor:pointer;display:flex;align-items:center;gap:10px;padding:9px 11px;border-radius:7px;color:var(--muted);font-size:13.5px}
-  .nav button .ic{width:16px;text-align:center;opacity:.9}
-  .nav button:hover{background:var(--panel2);color:var(--ink)}
-  .nav button.on{background:var(--panel2);color:var(--ink);box-shadow:inset 2px 0 0 var(--accent)}
-  .side .foot{margin-top:auto;color:var(--faint);font-size:11px;padding:10px 8px;border-top:1px solid var(--line)}
-  .side .foot b{color:var(--muted);font-weight:600}
+  .side{border-right:1px solid var(--line);padding:22px 0}
+  .brand{display:flex;align-items:center;gap:11px;padding:0 20px 20px;border-bottom:1px solid var(--line);margin-bottom:14px}
+  .brand .wm{font-family:var(--disp);font-weight:700;font-size:19px;letter-spacing:.06em}
+  .nav{display:flex;flex-direction:column}
+  .nav button{all:unset;cursor:pointer;display:flex;align-items:center;gap:12px;padding:12px 20px;color:var(--muted);font-family:var(--mono);font-size:11.5px;letter-spacing:.12em;text-transform:uppercase;border-bottom:1px solid transparent}
+  .nav button .no{color:var(--faint);font-size:10px}
+  .nav button:hover{color:var(--ink);background:rgba(255,255,255,.02)}
+  .nav button.on{color:var(--ink);background:rgba(255,255,255,.035);box-shadow:inset 2px 0 0 var(--ink)}
+  .nav button.on .no{color:var(--proven)}
+  .side .foot{margin-top:26px;padding:16px 20px 0;border-top:1px solid var(--line);font-family:var(--mono);font-size:10.5px;letter-spacing:.08em;color:var(--faint);line-height:1.9;text-transform:uppercase}
+  .side .foot b{color:var(--muted)}
 
-  /* main */
-  .main{padding:26px 34px;max-width:1100px}
-  .screen{display:none;animation:fade .18s ease}
+  /* content */
+  .content{padding:30px 34px 40px;min-width:0}
+  .screen{display:none;animation:fade .2s ease}
   .screen.on{display:block}
-  @keyframes fade{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
-  h1{font-size:21px;margin:0 0 4px}
-  .sub{color:var(--muted);margin:0 0 22px;font-size:13.5px}
-  .trust{display:inline-flex;align-items:center;gap:7px;background:rgba(63,185,80,.1);border:1px solid rgba(63,185,80,.3);color:var(--proven);padding:5px 11px;border-radius:999px;font-size:12px;font-weight:600;margin-bottom:22px}
+  @keyframes fade{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
 
-  .card{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:18px 20px;margin-bottom:16px}
-  .card h2{font-size:14px;margin:0 0 14px;color:var(--ink);font-weight:600;letter-spacing:.2px}
-  .card h2 .tag{float:right;font-size:11px;color:var(--faint);font-weight:400}
+  .eyebrow{font-family:var(--mono);font-size:10.5px;letter-spacing:.24em;text-transform:uppercase;color:var(--faint);display:flex;align-items:center;gap:10px;margin-bottom:16px}
+  .eyebrow::after{content:"";flex:1;height:1px;background:var(--line)}
+  h1{font-family:var(--disp);font-weight:500;font-size:34px;line-height:1.05;letter-spacing:-.01em;margin:0 0 10px}
+  h1 .mono{font-size:22px;letter-spacing:0;color:var(--muted)}
+  .lede{color:var(--muted);font-size:14px;max-width:62ch;margin:0 0 26px}
 
-  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
-  .stat{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:16px 18px}
-  .stat .n{font-size:30px;font-weight:700}
-  .stat .n.green{color:var(--proven)} .stat .n.blue{color:var(--accent)}
-  .stat .l{color:var(--muted);font-size:12.5px;margin-top:2px}
+  .chips{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 26px}
+  .chip{display:inline-flex;align-items:center;gap:8px;font-family:var(--mono);font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);border:1px solid var(--line);padding:6px 10px}
+  .chip .no{background:var(--ink);color:#000;font-weight:700;padding:1px 5px;font-size:10px}
 
-  table{width:100%;border-collapse:collapse;font-size:13px}
-  th{text-align:left;color:var(--faint);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.4px;padding:8px 10px;border-bottom:1px solid var(--line)}
-  td{padding:11px 10px;border-bottom:1px solid var(--line)}
+  /* stat blocks DOSS-style */
+  .stats{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid var(--line);margin-bottom:26px}
+  .stat{padding:22px 22px;border-right:1px solid var(--line)}
+  .stat:last-child{border-right:none}
+  .stat .n{font-family:var(--disp);font-weight:500;font-size:42px;line-height:1;letter-spacing:-.02em}
+  .stat .n.g{color:var(--proven)}
+  .stat .l{font-family:var(--mono);font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:10px}
+
+  .block{border:1px solid var(--line);padding:22px 24px;margin-bottom:22px;position:relative}
+  .block > h2{font-family:var(--mono);font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--muted);font-weight:700;margin:0 0 16px;display:flex;justify-content:space-between;align-items:center}
+  .block > h2 .tag{color:var(--faint);font-weight:400;letter-spacing:.1em}
+  /* crosshair corners */
+  .xc::before,.xc::after{content:"";position:absolute;width:7px;height:7px;border-color:var(--line2);border-style:solid}
+  .xc::before{top:-1px;left:-1px;border-width:1px 0 0 1px}
+  .xc::after{bottom:-1px;right:-1px;border-width:0 1px 1px 0}
+
+  table{width:100%;border-collapse:collapse}
+  th{text-align:left;font-family:var(--mono);font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--faint);font-weight:400;padding:9px 10px;border-bottom:1px solid var(--line)}
+  td{padding:13px 10px;border-bottom:1px solid var(--line);font-size:13px}
   tr:last-child td{border-bottom:none}
-  tr.click{cursor:pointer} tr.click:hover td{background:var(--panel2)}
+  tr.click{cursor:pointer} tr.click:hover td{background:rgba(255,255,255,.03)}
 
-  .sev{display:inline-flex;align-items:center;gap:6px;font-weight:600;font-size:12px}
-  .dot{width:8px;height:8px;border-radius:50%}
+  .seal{display:inline-flex;align-items:center;gap:7px;color:var(--proven);font-family:var(--mono);font-size:11px;letter-spacing:.1em;font-weight:700}
+  .seal svg{width:12px;height:12px}
+  .pill{display:inline-flex;align-items:center;gap:6px;font-family:var(--mono);font-size:10px;letter-spacing:.12em;text-transform:uppercase;padding:3px 9px;border:1px solid var(--line2)}
+  .pill.proven{color:var(--proven);border-color:rgba(87,189,106,.5)}
+  .pill.drop{color:var(--faint)}
+  .dot{width:7px;height:7px;flex:none}
   .dot.hi{background:var(--hi)} .dot.med{background:var(--med)} .dot.crit{background:var(--crit)} .dot.low{background:var(--low)}
-  .pill{display:inline-block;padding:2px 9px;border-radius:999px;font-size:11px;font-weight:600;border:1px solid}
-  .pill.proven{color:var(--proven);border-color:rgba(63,185,80,.4);background:rgba(63,185,80,.08)}
-  .pill.drop{color:var(--faint);border-color:var(--line)}
-  .seal{display:inline-flex;align-items:center;gap:6px;color:var(--proven);font-weight:700;font-size:12px}
-  .seal svg{width:14px;height:14px}
+  .sev{display:inline-flex;align-items:center;gap:7px;font-family:var(--mono);font-size:11px;letter-spacing:.1em}
 
-  /* coverage bars */
-  .cov{display:flex;align-items:center;gap:12px;margin:9px 0;font-size:13px}
-  .cov .name{width:70px;color:var(--muted)}
-  .bar{flex:1;height:8px;background:var(--panel2);border-radius:5px;overflow:hidden}
-  .bar i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),#2b6cb0)}
-  .cov .pc{width:42px;text-align:right;color:var(--faint);font-size:12px}
+  /* iso cube */
+  .cube{display:block}
+  .cube path,.cube line,.cube polygon{fill:none;stroke:var(--line2);stroke-width:1}
+  .cube .edge{stroke:var(--ink)}
+  .cube .grid{stroke:var(--line);stroke-dasharray:3 4}
 
-  .worker{display:flex;gap:10px;align-items:baseline;padding:7px 0;border-bottom:1px solid var(--line);font-family:var(--mono);font-size:12.5px}
+  /* coverage meters */
+  .cov{display:flex;align-items:center;gap:14px;margin:11px 0;font-family:var(--mono);font-size:11px;letter-spacing:.1em;text-transform:uppercase}
+  .cov .name{width:64px;color:var(--muted)}
+  .seg{flex:1;display:flex;gap:3px}
+  .seg i{flex:1;height:9px;background:var(--panel2);border:1px solid var(--line)}
+  .seg i.f{background:var(--ink);border-color:var(--ink)}
+  .cov .pc{width:40px;text-align:right;color:var(--faint)}
+
+  .worker{display:flex;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line);font-family:var(--mono);font-size:12px}
   .worker:last-child{border:none}
-  .worker .id{color:var(--accent)} .worker .obj{color:var(--muted)}
-  .live{width:7px;height:7px;border-radius:50%;background:var(--proven);box-shadow:0 0 0 0 rgba(63,185,80,.6);animation:pulse 1.6s infinite}
-  @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(63,185,80,.5)}70%{box-shadow:0 0 0 6px rgba(63,185,80,0)}100%{box-shadow:0 0 0 0 rgba(63,185,80,0)}}
+  .worker .id{color:var(--ink)} .worker .k{color:var(--muted);letter-spacing:.1em;text-transform:uppercase;font-size:10px} .worker .obj{color:var(--faint)}
+  .live{width:6px;height:6px;border-radius:50%;background:var(--proven);box-shadow:0 0 0 0 rgba(87,189,106,.6);animation:pulse 1.7s infinite}
+  @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(87,189,106,.5)}70%{box-shadow:0 0 0 6px rgba(87,189,106,0)}100%{box-shadow:0 0 0 0 rgba(87,189,106,0)}}
 
-  .btn{all:unset;cursor:pointer;background:var(--accent);color:#07121f;font-weight:700;padding:9px 16px;border-radius:8px;font-size:13px;display:inline-flex;gap:8px;align-items:center}
-  .btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line);font-weight:600}
-  .btn.danger{background:var(--crit);color:#fff}
-  .btn.sm{padding:6px 11px;font-size:12px}
-  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .btn{all:unset;cursor:pointer;background:var(--cream);color:var(--on-cream);font-family:var(--mono);font-size:11px;letter-spacing:.1em;text-transform:uppercase;font-weight:700;padding:11px 16px;display:inline-flex;gap:9px;align-items:center}
+  .btn:hover{background:#fff}
+  .btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line2);font-weight:400}
+  .btn.ghost:hover{border-color:var(--ink)}
+  .btn.danger{background:transparent;color:var(--crit);border:1px solid rgba(209,88,79,.6)}
+  .btn.sm{padding:8px 12px;font-size:10px}
+  .row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
   .spread{justify-content:space-between}
+  .arrow{font-family:var(--mono)}
 
-  .warn{background:rgba(227,132,58,.08);border:1px solid rgba(227,132,58,.35);color:#e3a56a;border-radius:9px;padding:12px 14px;font-size:12.5px;display:flex;gap:10px}
-  .field{margin-bottom:14px}
-  .field label{display:block;color:var(--muted);font-size:12px;margin-bottom:6px}
-  .field input,.field select{width:100%;background:var(--panel2);border:1px solid var(--line);color:var(--ink);border-radius:8px;padding:9px 11px;font-size:13px;font-family:var(--mono)}
-  .optional{color:var(--faint);font-size:11px;font-weight:400}
+  .warn{border:1px solid rgba(217,138,74,.4);color:#d9a56a;padding:13px 16px;font-size:12.5px;display:flex;gap:11px;font-family:var(--mono);letter-spacing:.02em;line-height:1.6}
+  .field{margin-bottom:16px}
+  .field label{display:block;font-family:var(--mono);font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin-bottom:7px}
+  .field .opt{color:var(--faint)}
+  .field input{width:100%;background:var(--panel2);border:1px solid var(--line);color:var(--ink);padding:11px 12px;font-family:var(--mono);font-size:12.5px}
+  .field input:focus{outline:none;border-color:var(--line2)}
 
-  .impact{display:flex;gap:8px}
-  .impact label{flex:1;background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:11px;cursor:pointer;font-size:12.5px}
-  .impact label.sel{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
-  .impact b{display:block;margin-bottom:3px;text-transform:capitalize}
-  .impact span{color:var(--faint);font-size:11px}
+  .impact{display:grid;grid-template-columns:repeat(3,1fr);gap:0;border:1px solid var(--line)}
+  .impact label{padding:14px;cursor:pointer;border-right:1px solid var(--line)}
+  .impact label:last-child{border-right:none}
+  .impact label.sel{background:rgba(255,255,255,.04);box-shadow:inset 0 2px 0 var(--ink)}
+  .impact b{font-family:var(--mono);font-size:11px;letter-spacing:.14em;text-transform:uppercase;display:block;margin-bottom:6px}
+  .impact span{color:var(--faint);font-size:11.5px}
 
-  .check{display:flex;gap:11px;padding:11px 0;border-bottom:1px solid var(--line)}
-  .check:last-child{border:none}
-  .check input{margin-top:3px;accent-color:var(--accent);width:15px;height:15px}
-  .check .why{color:var(--muted);font-size:12px;margin-top:2px}
-  .check .imp{color:var(--faint);font-size:11px;font-family:var(--mono);margin-top:3px}
-
-  pre{background:#0b0f14;border:1px solid var(--line);border-radius:9px;padding:13px 15px;overflow:auto;font-size:12px;color:#c9d4e0;margin:0}
-  .kv{display:grid;grid-template-columns:120px 1fr;gap:6px 14px;font-size:13px;margin:4px 0}
-  .kv .k{color:var(--faint)}
-  .evidence{background:rgba(78,161,255,.05);border:1px solid rgba(78,161,255,.25);border-radius:9px;padding:14px 16px;margin:12px 0}
-  .evidence .lab{color:var(--accent);font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px;display:flex;gap:7px;align-items:center}
-  details{margin-top:10px} summary{cursor:pointer;color:var(--muted);font-size:12.5px;padding:6px 0}
-  .back{all:unset;cursor:pointer;color:var(--muted);font-size:12.5px;margin-bottom:14px;display:inline-block}
+  pre{background:#040506;border:1px solid var(--line);padding:14px 16px;overflow:auto;font-family:var(--mono);font-size:12px;color:#c6cdd4;margin:0;line-height:1.7}
+  .kv{display:grid;grid-template-columns:130px 1fr;gap:9px 16px;font-family:var(--mono);font-size:12.5px;margin:6px 0}
+  .kv .k{color:var(--faint);letter-spacing:.1em;text-transform:uppercase;font-size:10.5px}
+  .evidence{border:1px solid rgba(87,189,106,.3);padding:18px 20px;margin:16px 0;position:relative}
+  .evidence .lab{font-family:var(--mono);color:var(--proven);font-size:10.5px;letter-spacing:.2em;text-transform:uppercase;margin-bottom:11px;display:flex;gap:9px;align-items:center}
+  details{margin-top:12px} summary{cursor:pointer;color:var(--muted);font-family:var(--mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;padding:7px 0}
+  summary:hover{color:var(--ink)}
+  .back{all:unset;cursor:pointer;color:var(--muted);font-family:var(--mono);font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;margin-bottom:16px;display:inline-flex;gap:8px}
   .back:hover{color:var(--ink)}
-  .note{color:var(--faint);font-size:11.5px;margin-top:18px;border-top:1px solid var(--line);padding-top:12px}
+  .note{color:var(--faint);font-family:var(--mono);font-size:10.5px;letter-spacing:.06em;margin-top:20px;padding-top:14px;border-top:1px solid var(--line);line-height:1.7}
+  .twocol{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+
+  /* ───── CREAM screen (threat model = the human review, illuminated) ───── */
+  #plan.screen{background:var(--cream);margin:-30px -34px -40px;padding:34px 40px 42px;color:var(--on-cream)}
+  #plan h1{color:var(--on-cream)}
+  #plan .eyebrow{color:var(--on-cream-mut)} #plan .eyebrow::after{background:rgba(0,0,0,.12)}
+  #plan .lede{color:var(--on-cream-mut)}
+  #plan .block{border-color:rgba(0,0,0,.14)}
+  #plan .block > h2{color:var(--on-cream)} #plan .block > h2 .tag{color:var(--on-cream-mut)}
+  #plan .check{border-color:rgba(0,0,0,.12)}
+  #plan .check .why{color:var(--on-cream-mut)} #plan .check .imp{color:#7a7467}
+  #plan .check b{color:var(--on-cream)}
+  #plan .btn.ghost{background:transparent;color:var(--on-cream);border-color:rgba(0,0,0,.3)}
+  #plan .btn.ghost:hover{background:rgba(0,0,0,.05);border-color:var(--on-cream)}
+  #plan .btn{background:var(--on-cream);color:var(--cream)}
+  #plan .xc::before,#plan .xc::after{border-color:rgba(0,0,0,.25)}
+  #plan .muted{color:var(--on-cream-mut)}
+  .check{display:flex;gap:13px;padding:14px 0;border-bottom:1px solid var(--line)}
+  .check:last-child{border:none}
+  .check input{margin-top:3px;accent-color:#14120e;width:15px;height:15px}
+  .check b{font-family:var(--disp);font-weight:600;font-size:15px}
+  .check .mono{font-family:var(--mono);font-size:13px}
+  .check .why{font-size:12.5px;margin-top:3px}
+  .check .imp{font-family:var(--mono);font-size:10.5px;letter-spacing:.06em;margin-top:5px;text-transform:uppercase}
 </style>
 </head>
 <body>
-<div class="app">
-  <!-- SIDEBAR -->
-  <aside class="side">
-    <div class="brand">
-      <div class="logo">P</div>
-      <div><b>Paratz</b><span>local web viewer · v0.x</span></div>
-    </div>
-    <nav class="nav" id="nav">
-      <button data-s="dash" class="on"><span class="ic">▣</span> Dashboard</button>
-      <button data-s="new"><span class="ic">＋</span> New scan</button>
-      <button data-s="plan"><span class="ic">◇</span> Threat model</button>
-      <button data-s="live"><span class="ic">◉</span> Live run</button>
-      <button data-s="find"><span class="ic">●</span> Finding detail</button>
-    </nav>
-    <div class="foot">
-      <b>Self-hosted.</b> No account, no cloud, no telemetry. Reads <code>.paratz/</code>.<br><br>
-      <b>AGPL-3.0</b> · model: glm-4 (local)
-    </div>
-  </aside>
+  <!-- fixed HUD -->
+  <div class="hud tl"><span><b>PARATZ</b></span><span class="sub">AI PENTESTER<br>PROVE BEFORE REPORT</span></div>
+  <div class="hud tr">LOCAL · SELF-HOSTED</div>
+  <div class="hud bl" id="marker">DASHBOARD</div>
 
-  <!-- MAIN -->
-  <main class="main">
-
-    <!-- 1. DASHBOARD -->
-    <section class="screen on" id="dash">
-      <h1>Dashboard</h1>
-      <p class="sub">Runs on this install. Paratz reports only what it has exploited.</p>
-      <div class="trust">✓ Only proven findings are shown — unproven candidates are dropped.</div>
-      <div class="grid3" style="margin-bottom:16px">
-        <div class="stat"><div class="n green">2</div><div class="l">Proven findings open</div></div>
-        <div class="stat"><div class="n">7</div><div class="l">Scans run</div></div>
-        <div class="stat"><div class="n blue">100%</div><div class="l">Findings with a runnable PoC</div></div>
+  <div class="wrap">
+  <div class="frame">
+    <!-- SIDEBAR -->
+    <aside class="side">
+      <div class="brand">
+        <svg width="26" height="26" viewBox="0 0 26 26" fill="none"><rect x="1" y="1" width="12" height="12" stroke="#f2f0ea" stroke-width="1.6"/><rect x="11" y="11" width="13" height="13" fill="#f2f0ea"/></svg>
+        <span class="wm">PARATZ</span>
       </div>
-      <div class="card">
-        <h2>Recent scans <span class="tag">newest first</span></h2>
-        <table>
-          <tr><th>Target</th><th>When</th><th>Proven</th><th>Dropped</th><th>Time</th><th>Model</th><th>Status</th></tr>
-          <tr class="click" onclick="go('find')"><td class="mono">staging.example.com</td><td>just now</td><td><span class="seal">● 2</span></td><td style="color:var(--faint)">9</td><td>6m12s</td><td class="mono">glm-4</td><td><span class="pill proven">complete</span></td></tr>
-          <tr><td class="mono">api.acme.dev</td><td>yesterday</td><td><span class="seal">● 1</span></td><td style="color:var(--faint)">4</td><td>4m01s</td><td class="mono">glm-4</td><td><span class="pill proven">complete</span></td></tr>
-          <tr><td class="mono">shop.internal.test</td><td>3 days ago</td><td style="color:var(--faint)">0</td><td style="color:var(--faint)">6</td><td>8m44s</td><td class="mono">qwen-2.5</td><td><span class="pill proven">complete</span></td></tr>
-        </table>
-      </div>
-      <p class="note">A run with 0 proven findings is a real result, not a failure — the coverage map (Live run) shows where Paratz looked.</p>
-    </section>
+      <nav class="nav" id="nav">
+        <button data-s="dash" data-m="DASHBOARD" class="on"><span class="no">01</span> Dashboard</button>
+        <button data-s="new" data-m="NEW SCAN"><span class="no">02</span> New scan</button>
+        <button data-s="plan" data-m="THREAT MODEL"><span class="no">03</span> Threat model</button>
+        <button data-s="live" data-m="LIVE RUN"><span class="no">04</span> Live run</button>
+        <button data-s="find" data-m="FINDING"><span class="no">05</span> Finding</button>
+      </nav>
+      <div class="foot">AGPL-3.0<br>MODEL · GLM-4 (LOCAL)<br>NO CLOUD · NO TELEMETRY</div>
+    </aside>
 
-    <!-- 2. NEW SCAN -->
-    <section class="screen" id="new">
-      <h1>New scan</h1>
-      <p class="sub">A scan needs a target and rules of engagement. Everything else deepens the run.</p>
-      <div class="warn">⚠ <div>A scan can change or delete data and send email. Use <b>staging</b> and a dedicated <b>test account</b>, and keep backups. Paratz is non-destructive by default, but your app may still react to requests.</div></div>
-      <div class="card" style="margin-top:16px">
-        <h2>Target & authorization</h2>
-        <div class="field"><label>Target URL</label><input value="https://staging.example.com"></div>
-        <div class="field"><label>Rules of engagement (RoE) — required</label><input value="roe.yaml"></div>
-        <pre style="margin-top:4px">scope.allow: [staging.example.com, api.staging.example.com]
+    <!-- CONTENT -->
+    <main class="content">
+
+      <!-- 1 · DASHBOARD -->
+      <section class="screen on" id="dash">
+        <div class="eyebrow">01 — Overview</div>
+        <h1>Prove before you report.</h1>
+        <p class="lede">Paratz reports only what it has exploited. Every finding ships with a deterministic proof you can run yourself — nothing here is a guess.</p>
+        <div class="chips">
+          <span class="chip"><span class="no">01</span> Map</span>
+          <span class="chip"><span class="no">02</span> Attack</span>
+          <span class="chip"><span class="no">03</span> Prove</span>
+          <span class="chip"><span class="no">04</span> Report</span>
+        </div>
+        <div class="stats">
+          <div class="stat"><div class="n g">2</div><div class="l">Proven findings open</div></div>
+          <div class="stat"><div class="n">7</div><div class="l">Scans run</div></div>
+          <div class="stat"><div class="n">100%</div><div class="l">Findings w/ runnable PoC</div></div>
+        </div>
+        <div class="block xc">
+          <h2>Recent scans <span class="tag">NEWEST FIRST</span></h2>
+          <table>
+            <tr><th>Target</th><th>When</th><th>Proven</th><th>Dropped</th><th>Time</th><th>Model</th><th>Status</th></tr>
+            <tr class="click" onclick="go('find')"><td class="mono">staging.example.com</td><td class="mono" style="color:var(--muted)">now</td><td><span class="seal">● 2</span></td><td class="mono" style="color:var(--faint)">9</td><td class="mono" style="color:var(--muted)">6m12s</td><td class="mono" style="color:var(--muted)">glm-4</td><td><span class="pill proven">complete</span></td></tr>
+            <tr><td class="mono">api.acme.dev</td><td class="mono" style="color:var(--muted)">-1d</td><td><span class="seal">● 1</span></td><td class="mono" style="color:var(--faint)">4</td><td class="mono" style="color:var(--muted)">4m01s</td><td class="mono" style="color:var(--muted)">glm-4</td><td><span class="pill proven">complete</span></td></tr>
+            <tr><td class="mono">shop.internal.test</td><td class="mono" style="color:var(--muted)">-3d</td><td class="mono" style="color:var(--faint)">0</td><td class="mono" style="color:var(--faint)">6</td><td class="mono" style="color:var(--muted)">8m44s</td><td class="mono" style="color:var(--muted)">qwen-2.5</td><td><span class="pill proven">complete</span></td></tr>
+          </table>
+        </div>
+        <p class="note">A run with 0 proven findings is a real result, not a failure — the coverage map shows exactly where Paratz looked.</p>
+      </section>
+
+      <!-- 2 · NEW SCAN -->
+      <section class="screen" id="new">
+        <div class="eyebrow">02 — Configure</div>
+        <h1>New scan</h1>
+        <p class="lede">A scan needs a target and rules of engagement. Everything else is optional context — the more you give, the deeper it goes.</p>
+        <div class="warn" style="margin-bottom:22px">⚠&nbsp;&nbsp;<div>A SCAN CAN CHANGE OR DELETE DATA AND SEND EMAIL. USE STAGING AND A DEDICATED TEST ACCOUNT, AND KEEP BACKUPS. PARATZ IS NON-DESTRUCTIVE BY DEFAULT.</div></div>
+        <div class="block xc">
+          <h2>Target &amp; authorization</h2>
+          <div class="field"><label>Target URL</label><input value="https://staging.example.com"></div>
+          <div class="field"><label>Rules of engagement — required</label><input value="roe.yaml"></div>
+          <pre>scope.allow: [staging.example.com, api.staging.example.com]
 scope.deny:  [*.prod.example.com]
 authorization: "signed by owner, 2026-12-07"
 accounts: [A (user), B (user)]   # for cross-account IDOR</pre>
-      </div>
-      <div class="card">
-        <h2>Context <span class="tag">optional — more context, deeper scan</span></h2>
-        <div class="field"><label>Source repo <span class="optional">(white-box, read-only)</span></label><input value="./src"></div>
-        <div class="field"><label>API spec <span class="optional">(OpenAPI / map seed)</span></label><input value="openapi.json"></div>
-        <div class="field"><label>Business notes <span class="optional">(flows, what matters)</span></label><input placeholder="e.g. orders belong to one tenant; admins at /admin"></div>
-      </div>
-      <div class="card">
-        <h2>Impact level</h2>
-        <div class="impact">
-          <label><b>off</b><span>recon & read-only probes</span></label>
-          <label class="sel"><b>moderate</b><span>exploit, non-destructive, no chaining</span></label>
-          <label><b>deep</b><span>exploit + chaining (asks before escalating)</span></label>
         </div>
-      </div>
-      <div class="row"><button class="btn" onclick="go('plan')">Generate threat model →</button><button class="btn ghost">Save RoE</button></div>
-    </section>
-
-    <!-- 3. THREAT MODEL -->
-    <section class="screen" id="plan">
-      <h1>Threat model <span style="font-size:13px;color:var(--faint);font-weight:400">— review before anything runs</span></h1>
-      <p class="sub">This is your consent surface. Uncheck anything you don't want tested. Nothing runs until you approve.</p>
-      <div class="card">
-        <h2>Planned tests <span class="tag">11 items · generated from OWASP + your code/spec</span></h2>
-        <div class="check"><input type="checkbox" checked><div><b>Access control / IDOR — <span class="mono">/api/users/{id}</span></b><div class="why">Object reference in path; two accounts authorized → cross-account read is testable.</div><div class="imp">validator: read account B's resource as A · impact: read-only</div></div></div>
-        <div class="check"><input type="checkbox" checked><div><b>SQL injection — <span class="mono">/api/orders?id=</span></b><div class="why">Numeric param reaches a query (seen in <span class="mono">orders.py:88</span>).</div><div class="imp">validator: boolean-differential oracle · impact: read-only</div></div></div>
-        <div class="check"><input type="checkbox" checked><div><b>Reflected XSS — <span class="mono">/search?q=</span></b><div class="why">Query echoed unescaped in the response body.</div><div class="imp">validator: headless exec-context canary · impact: non-destructive</div></div></div>
-        <div class="check"><input type="checkbox"><div><b>Auth(n) brute force — <span class="mono">/login</span></b><div class="why">Unchecked — you excluded credential attacks in RoE.</div><div class="imp">skipped by your choice</div></div></div>
-        <div class="check"><input type="checkbox" checked><div><b>SSRF — <span class="mono">/api/fetch?url=</span></b><div class="why">Server-side fetch of a user URL.</div><div class="imp">validator: callback on controlled OOB server · impact: non-destructive</div></div></div>
-      </div>
-      <div class="row spread">
-        <span style="color:var(--faint);font-size:12px">4 of 5 selected · est. budget ~45k tokens</span>
-        <div class="row"><button class="btn ghost" onclick="go('new')">← Back</button><button class="btn" onclick="go('live')">Approve plan & run →</button></div>
-      </div>
-    </section>
-
-    <!-- 4. LIVE RUN -->
-    <section class="screen" id="live">
-      <div class="row spread" style="margin-bottom:6px">
-        <h1 style="margin:0">Live run <span style="font-size:13px;color:var(--faint);font-weight:400">· scan#7a3f</span></h1>
-        <div class="row">
-          <button class="btn ghost sm">⏸ Pause</button>
-          <select style="background:var(--panel2);border:1px solid var(--line);color:var(--ink);border-radius:8px;padding:7px 9px;font-size:12px"><option>impact: moderate</option><option>off</option><option>deep</option></select>
-          <button class="btn danger sm">■ PANIC</button>
+        <div class="block">
+          <h2>Context <span class="tag">OPTIONAL — DEEPENS THE SCAN</span></h2>
+          <div class="field"><label>Source repo <span class="opt">// WHITE-BOX, READ-ONLY</span></label><input value="./src"></div>
+          <div class="field"><label>API spec <span class="opt">// OPENAPI MAP SEED</span></label><input value="openapi.json"></div>
+          <div class="field"><label>Business notes <span class="opt">// FLOWS THAT MATTER</span></label><input placeholder="orders belong to one tenant; admins at /admin"></div>
         </div>
-      </div>
-      <p class="sub mono">https://staging.example.com · map ✓ 214 endpoints · threat-model ✓ 4 items · budget 38%</p>
-      <div class="card">
-        <h2>Coverage <span class="tag">an area counts as covered at consensus ≥3 agents</span></h2>
-        <div class="cov"><span class="name">IDOR</span><div class="bar"><i style="width:72%"></i></div><span class="pc">72%</span></div>
-        <div class="cov"><span class="name">SQLi</span><div class="bar"><i style="width:95%"></i></div><span class="pc">95%</span></div>
-        <div class="cov"><span class="name">XSS</span><div class="bar"><i style="width:40%"></i></div><span class="pc">40%</span></div>
-        <div class="cov"><span class="name">SSRF</span><div class="bar"><i style="width:18%"></i></div><span class="pc">18%</span></div>
-      </div>
-      <div class="card">
-        <h2>Workers <span class="tag">short-lived · one objective each · retired after the mission</span></h2>
-        <div class="worker"><span class="live"></span><span class="id">#w12</span><span>SQLi</span><span class="obj">/api/orders?id= · probing boolean oracle</span></div>
-        <div class="worker"><span class="live"></span><span class="id">#w13</span><span>IDOR</span><span class="obj">/api/users/{id} · account A→B read</span></div>
-        <div class="worker"><span class="live"></span><span class="id">#w14</span><span>XSS</span><span class="obj">/search?q= · headless exec-context canary</span></div>
-      </div>
-      <div class="grid3" style="grid-template-columns:1fr 1fr">
-        <div class="card" style="margin:0">
-          <h2 style="color:var(--proven)">Proven · 2</h2>
-          <div style="font-size:13px;line-height:2.1">
-            <div><span class="dot hi" style="display:inline-block;margin-right:7px"></span><b>HIGH</b> SQLi <span class="mono" style="color:var(--muted)">/api/orders</span> · 3/3</div>
-            <div><span class="dot med" style="display:inline-block;margin-right:7px"></span><b>MEDIUM</b> IDOR <span class="mono" style="color:var(--muted)">/api/users</span> · 3/3</div>
+        <div class="block">
+          <h2>Impact level</h2>
+          <div class="impact">
+            <label><b>Off</b><span>Recon &amp; read-only probes</span></label>
+            <label class="sel"><b>Moderate</b><span>Exploit, non-destructive, no chaining</span></label>
+            <label><b>Deep</b><span>Exploit + chaining, asks before escalating</span></label>
           </div>
         </div>
-        <div class="card" style="margin:0">
-          <h2 style="color:var(--faint)">Dropped · 9</h2>
-          <p style="color:var(--faint);font-size:12.5px;margin:0">Candidates that failed validation or were duplicates. The honesty is the point — they're logged, not hidden.</p>
-          <details><summary>Show dropped</summary><pre style="margin-top:8px">XSS /profile  — canary did not execute
+        <div class="row"><button class="btn" onclick="go('plan')">Generate threat model <span class="arrow">→</span></button><button class="btn ghost">Save RoE</button></div>
+      </section>
+
+      <!-- 3 · THREAT MODEL (cream) -->
+      <section class="screen" id="plan">
+        <div class="eyebrow">03 — Consent surface</div>
+        <h1>Review before anything runs.</h1>
+        <p class="lede">This is your plan. Uncheck anything you don't want tested. Nothing executes until you approve — the trust a black box can't give you.</p>
+        <div class="block xc">
+          <h2>Planned tests <span class="tag">11 ITEMS · OWASP + YOUR CODE/SPEC</span></h2>
+          <div class="check"><input type="checkbox" checked><div><b>Access control / IDOR — <span class="mono">/api/users/{id}</span></b><div class="why">Object reference in path; two accounts authorized → cross-account read is testable.</div><div class="imp">validator: read account B's resource as A · impact: read-only</div></div></div>
+          <div class="check"><input type="checkbox" checked><div><b>SQL injection — <span class="mono">/api/orders?id=</span></b><div class="why">Numeric param reaches a query (seen in orders.py:88).</div><div class="imp">validator: boolean-differential oracle · impact: read-only</div></div></div>
+          <div class="check"><input type="checkbox" checked><div><b>Reflected XSS — <span class="mono">/search?q=</span></b><div class="why">Query echoed unescaped in the response body.</div><div class="imp">validator: headless exec-context canary · impact: non-destructive</div></div></div>
+          <div class="check"><input type="checkbox"><div><b>Auth brute force — <span class="mono">/login</span></b><div class="why">Unchecked — you excluded credential attacks in the RoE.</div><div class="imp">skipped by your choice</div></div></div>
+          <div class="check"><input type="checkbox" checked><div><b>SSRF — <span class="mono">/api/fetch?url=</span></b><div class="why">Server-side fetch of a user-supplied URL.</div><div class="imp">validator: callback on controlled OOB server · impact: non-destructive</div></div></div>
+        </div>
+        <div class="row spread">
+          <span class="mono muted" style="font-size:11px;letter-spacing:.08em">4 OF 5 SELECTED · EST. ~45K TOKENS</span>
+          <div class="row"><button class="btn ghost" onclick="go('new')"><span class="arrow">←</span> Back</button><button class="btn" onclick="go('live')">Approve &amp; run <span class="arrow">→</span></button></div>
+        </div>
+      </section>
+
+      <!-- 4 · LIVE RUN -->
+      <section class="screen" id="live">
+        <div class="eyebrow">04 — In progress</div>
+        <div class="row spread" style="align-items:flex-start">
+          <div><h1>Live run <span class="mono">scan#7a3f</span></h1></div>
+          <div class="row"><button class="btn ghost sm">⏸ Pause</button><button class="btn danger sm">■ PANIC</button></div>
+        </div>
+        <p class="lede mono" style="font-size:11.5px;letter-spacing:.06em">HTTPS://STAGING.EXAMPLE.COM · MAP ✓ 214 EP · THREAT-MODEL ✓ 4 · IMPACT MODERATE · BUDGET 38%</p>
+        <div class="block xc">
+          <h2>Coverage <span class="tag">COVERED AT CONSENSUS ≥3 AGENTS</span></h2>
+          <div class="cov"><span class="name">IDOR</span><div class="seg"><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i></i><i></i><i></i></div><span class="pc">72</span></div>
+          <div class="cov"><span class="name">SQLi</span><div class="seg"><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i></i></div><span class="pc">95</span></div>
+          <div class="cov"><span class="name">XSS</span><div class="seg"><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i></i><i></i><i></i><i></i><i></i><i></i></div><span class="pc">40</span></div>
+          <div class="cov"><span class="name">SSRF</span><div class="seg"><i class="f"></i><i class="f"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><span class="pc">18</span></div>
+        </div>
+        <div class="block">
+          <h2>Workers <span class="tag">SHORT-LIVED · ONE OBJECTIVE · RETIRED AFTER</span></h2>
+          <div class="worker"><span class="live"></span><span class="id">#w12</span><span class="k">SQLi</span><span class="obj">/api/orders?id= — probing boolean oracle</span></div>
+          <div class="worker"><span class="live"></span><span class="id">#w13</span><span class="k">IDOR</span><span class="obj">/api/users/{id} — account A→B read</span></div>
+          <div class="worker"><span class="live"></span><span class="id">#w14</span><span class="k">XSS</span><span class="obj">/search?q= — headless exec-context canary</span></div>
+        </div>
+        <div class="twocol">
+          <div class="block" style="margin:0">
+            <h2 style="color:var(--proven)">Proven · 2</h2>
+            <div class="worker"><span class="dot hi"></span><span class="sev">HIGH</span><span class="k">SQLi</span><span class="obj">/api/orders · 3/3</span></div>
+            <div class="worker"><span class="dot med"></span><span class="sev">MED</span><span class="k">IDOR</span><span class="obj">/api/users · 3/3</span></div>
+          </div>
+          <div class="block" style="margin:0">
+            <h2 style="color:var(--faint)">Dropped · 9</h2>
+            <p class="mono" style="color:var(--faint);font-size:11px;letter-spacing:.04em;line-height:1.7;margin:0">Failed validation or duplicates. Logged, not hidden — the honesty is the point.</p>
+            <details><summary>▸ show dropped</summary><pre style="margin-top:10px">XSS /profile  — canary did not execute
 SQLi /search  — no differential
 IDOR /orders  — same-tenant, expected
 … 6 more</pre></details>
+          </div>
         </div>
-      </div>
-      <p class="note mono">audit → .paratz/scan-7a3f/audit.log (append-only)</p>
-    </section>
+        <p class="note">AUDIT → .PARATZ/SCAN-7A3F/AUDIT.LOG (APPEND-ONLY)</p>
+      </section>
 
-    <!-- 5. FINDING DETAIL -->
-    <section class="screen" id="find">
-      <button class="back" onclick="go('dash')">← all findings</button>
-      <div class="row spread">
-        <h1 style="margin:0">SQL injection — <span class="mono" style="font-size:17px">/api/orders</span></h1>
-        <span class="seal" style="font-size:14px">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M20 6L9 17l-5-5"/></svg>
-          PROVEN · reproduced 3/3
-        </span>
-      </div>
-      <div class="kv" style="margin:14px 0 20px">
-        <span class="k">Severity</span><span><span class="sev"><span class="dot hi"></span>HIGH</span></span>
-        <span class="k">CVSS 3.1</span><span class="mono">8.6 — AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N</span>
-        <span class="k">CWE</span><span class="mono">CWE-89 · SQL Injection</span>
-        <span class="k">Status</span><span><span class="pill proven">Proven</span></span>
-      </div>
-
-      <div class="evidence">
-        <div class="lab">◆ The proof — a deterministic experiment, not a guess</div>
-        <p style="margin:0 0 10px;font-size:13px">A non-LLM validator sent two requests differing only in a boolean condition and observed the response diverge exactly as a SQL truth value would. Re-run on a clean session <b>3 times, 3 successes</b>. You can run it yourself:</p>
-        <pre>GET /api/orders?id=42 AND 1=1   → 200, 1 order   (true)
+      <!-- 5 · FINDING -->
+      <section class="screen" id="find">
+        <button class="back" onclick="go('dash')"><span>←</span> ALL FINDINGS</button>
+        <div class="eyebrow">05 — Evidence</div>
+        <div class="row spread" style="align-items:flex-start">
+          <h1>SQL injection<br><span class="mono">/api/orders</span></h1>
+          <span class="seal" style="font-size:12px;margin-top:8px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M20 6L9 17l-5-5"/></svg> PROVEN · 3/3</span>
+        </div>
+        <div class="kv" style="margin:18px 0 22px">
+          <span class="k">Severity</span><span class="sev"><span class="dot hi"></span>HIGH</span>
+          <span class="k">CVSS 3.1</span><span>8.6 — AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N</span>
+          <span class="k">CWE</span><span>CWE-89 · SQL INJECTION</span>
+          <span class="k">Status</span><span><span class="pill proven">proven</span></span>
+        </div>
+        <div class="evidence xc">
+          <div class="lab">◆ THE PROOF — A DETERMINISTIC EXPERIMENT, NOT A GUESS</div>
+          <p style="margin:0 0 12px;font-size:13px;color:var(--muted)">A non-LLM validator sent two requests differing only in a boolean condition and watched the response diverge exactly as a SQL truth value would. Re-run on a clean session <b style="color:var(--ink)">3 times, 3 successes</b>. Run it yourself:</p>
+          <pre>GET /api/orders?id=42 AND 1=1   → 200, 1 order   (true)
 GET /api/orders?id=42 AND 1=2   → 200, 0 orders  (false)
 oracle: boolean-differential · reproduced 3/3 · 0 false-positive paths</pre>
-      </div>
-
-      <div class="card">
-        <h2>Runnable PoC <span class="tag">.paratz/scan-7a3f/poc/sqli-orders.py</span></h2>
-        <pre>$ python .paratz/scan-7a3f/poc/sqli-orders.py --target https://staging.example.com
+        </div>
+        <div class="block xc">
+          <h2>Runnable PoC <span class="tag">.PARATZ/SCAN-7A3F/POC/SQLI-ORDERS.PY</span></h2>
+          <pre>$ python .paratz/scan-7a3f/poc/sqli-orders.py --target https://staging.example.com
 [+] baseline id=42 → 1 row
 [+] id=42 AND 1=1  → 1 row   (true branch)
 [+] id=42 AND 1=2  → 0 rows  (false branch)
 [+] PROVEN: boolean-based SQLi confirmed (3/3)</pre>
-        <div class="row" style="margin-top:12px"><button class="btn sm">Copy PoC</button><button class="btn ghost sm">↻ Re-test against a fix</button></div>
-      </div>
-
-      <div class="grid3" style="grid-template-columns:1fr 1fr">
-        <div class="card" style="margin:0">
-          <h2>Request</h2>
-          <pre>GET /api/orders?id=42%20AND%201%3D1 HTTP/1.1
+          <div class="row" style="margin-top:14px"><button class="btn sm">Copy PoC</button><button class="btn ghost sm">↻ Re-test against a fix</button></div>
+        </div>
+        <div class="twocol">
+          <div class="block" style="margin:0"><h2>Request</h2><pre>GET /api/orders?id=42%20AND%201%3D1
 Host: staging.example.com
 X-Paratz-Scan: 7a3f
-Authorization: Bearer &lt;account A&gt;</pre>
-        </div>
-        <div class="card" style="margin:0">
-          <h2>Response</h2>
-          <pre>HTTP/1.1 200 OK
+Authorization: Bearer &lt;account A&gt;</pre></div>
+          <div class="block" style="margin:0"><h2>Response</h2><pre>HTTP/1.1 200 OK
 Content-Type: application/json
 
-{"orders":[{"id":42,"total":"€129.00"}]}</pre>
+{"orders":[{"id":42,"total":"€129.00"}]}</pre></div>
         </div>
-      </div>
-
-      <div class="card">
-        <h2>Fix</h2>
-        <p style="font-size:13px;margin:0 0 10px">Use a parameterized query. The sink is <span class="mono">orders.py:88</span> (from white-box context).</p>
-        <pre>- cur.execute(f"SELECT * FROM orders WHERE id = {id}")
+        <div class="block">
+          <h2>Fix</h2>
+          <p style="font-size:13px;color:var(--muted);margin:0 0 12px">Use a parameterized query. Sink at <span class="mono">orders.py:88</span> (white-box context).</p>
+          <pre>- cur.execute(f"SELECT * FROM orders WHERE id = {id}")
 + cur.execute("SELECT * FROM orders WHERE id = %s", (id,))</pre>
-        <div class="row" style="margin-top:12px">
-          <button class="btn sm">Copy fix prompt for Claude Code / Codex</button>
-          <button class="btn ghost sm">Suggest WAF rule (interim mitigation)</button>
+          <div class="row" style="margin-top:14px"><button class="btn sm">Copy fix prompt → Claude Code / Codex</button><button class="btn ghost sm">Suggest WAF rule</button></div>
         </div>
-      </div>
-
-      <details>
-        <summary>▸ Decision log — why the coordinator tested this (full chain)</summary>
-        <pre style="margin-top:10px">map:    found /api/orders?id= (numeric param)
+        <details>
+          <summary>▸ DECISION LOG — WHY THE COORDINATOR TESTED THIS</summary>
+          <pre style="margin-top:12px">map:    found /api/orders?id= (numeric param)
 plan:   white-box sink orders.py:88 builds SQL with f-string → hypothesis SQLi
 w08:    probed id=42' → 500 (candidate, unproven)
 coord:  candidate → dispatch validator (deterministic), require ≥3 reproductions
 valid:  boolean-differential oracle → true/false branches diverge
 valid:  re-run clean session ×3 → 3/3
 coord:  consensus met → mark PROVEN, severity HIGH (CVSS 8.6), dedup: unique
-report: included. 9 sibling candidates dropped (unproven / duplicate).</pre>
-      </details>
-      <p class="note">Every claim on this page is backed by the log above and a script you can run. That is the whole product.</p>
-    </section>
+report: included. 9 sibling candidates dropped.</pre>
+        </details>
+        <p class="note">EVERY CLAIM ON THIS PAGE IS BACKED BY THE LOG ABOVE AND A SCRIPT YOU CAN RUN. THAT IS THE WHOLE PRODUCT.</p>
+      </section>
 
-  </main>
-</div>
+    </main>
+  </div>
+  </div>
+
 <script>
-  const nav=document.getElementById('nav');
+  const nav=document.getElementById('nav'), marker=document.getElementById('marker');
   function go(s){
     document.querySelectorAll('.screen').forEach(e=>e.classList.toggle('on',e.id===s));
-    nav.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.s===s));
-    document.querySelector('.main').scrollTo(0,0);window.scrollTo(0,0);
+    let m='DASHBOARD';
+    nav.querySelectorAll('button').forEach(b=>{const on=b.dataset.s===s;b.classList.toggle('on',on);if(on)m=b.dataset.m;});
+    marker.textContent=m;
+    window.scrollTo(0,0);
   }
   nav.addEventListener('click',e=>{const b=e.target.closest('button');if(b)go(b.dataset.s)});
   document.querySelectorAll('.impact label').forEach(l=>l.onclick=()=>{
