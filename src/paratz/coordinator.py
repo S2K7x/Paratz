@@ -25,7 +25,10 @@ from .agents.base import AgentContext
 from .agents.idor import IdorAgent, IdorProbe
 from .agents.mapper import MapperAgent
 from .agents.sqli import InjectionPoint, SqliAgent
+from .agents.xss import XssAgent, XssPoint
 from .audit import AuditLog
+from .browser.base import BrowserProbe
+from .browser.noop import NoopBrowserProbe
 from .findings import Finding, max_severity
 from .http import HttpClient, UrllibHttpClient
 from .knowledge import IDOR_METHODOLOGY
@@ -45,6 +48,7 @@ class RunResult:
     findings: list[Finding] = field(default_factory=list)
     injection_points_tested: int = 0
     idor_probes_tested: int = 0
+    xss_points_tested: int = 0
 
     @property
     def highest_severity(self) -> str:
@@ -160,6 +164,7 @@ class Coordinator:
         provider: LLMProvider | None = None,
         sandbox: Sandbox | None = None,
         http: HttpClient | None = None,
+        browser: BrowserProbe | None = None,
     ):
         self.roe = roe
         self.audit = AuditLog(audit_path)
@@ -168,6 +173,9 @@ class Coordinator:
         self.http = http or UrllibHttpClient(
             max_requests_per_second=roe.max_requests_per_second
         )
+        # Default is the offline no-op browser: the XSS stage runs but proves
+        # nothing until a real browser is supplied (see browser.build_browser).
+        self.browser = browser or NoopBrowserProbe()
 
     # Cap on candidate reference parameter names the model may add for IDOR.
     MAX_IDOR_PARAMS = 10
@@ -232,6 +240,7 @@ class Coordinator:
             sandbox=self.sandbox,
             audit=self.audit,
             http=self.http,
+            browser=self.browser,
         )
 
         mapped = MapperAgent().run(ctx, target)
@@ -298,12 +307,35 @@ class Coordinator:
             )
             findings.extend(found)
 
+        # Reflected XSS: one ephemeral worker per injection point, proven by
+        # in-browser execution. With the default no-op browser this stage runs
+        # but proves nothing; a real browser (browser.build_browser) enables it.
+        xss_points = [XssPoint(url=p.url, param=p.param, value=p.value) for p in points]
+        for xp in xss_points:
+            worker = XssAgent()
+            self.audit.record(
+                "worker_spawn",
+                objective=XssAgent.objective,
+                role=worker.role,
+                url=xp.url,
+                param=xp.param,
+            )
+            found = worker.run_point(ctx, xp)
+            self.audit.record(
+                "worker_done", url=xp.url, param=xp.param, findings=len(found)
+            )
+            findings.extend(found)
+
+        if hasattr(self.browser, "close"):
+            self.browser.close()
+
         self.audit.record(
             "run_end",
             target=target,
             endpoints=len(mapped["endpoints"]),
             injection_points=len(points),
             idor_probes=len(probes),
+            xss_points=len(xss_points),
             findings=len(findings),
         )
         return RunResult(
@@ -314,4 +346,5 @@ class Coordinator:
             findings=findings,
             injection_points_tested=len(points),
             idor_probes_tested=len(probes),
+            xss_points_tested=len(xss_points),
         )

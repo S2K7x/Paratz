@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from .browser import build_browser
 from .coordinator import Coordinator
 from .findings import Severity, max_severity
 from .llm import build_provider
@@ -94,8 +95,10 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         print(f"invalid models config: {exc}", file=sys.stderr)
         return 2
 
+    browser = build_browser(enabled=not args.no_browser)
+
     coordinator = Coordinator(
-        roe=roe, audit_path=out_dir / "audit.jsonl", provider=provider
+        roe=roe, audit_path=out_dir / "audit.jsonl", provider=provider, browser=browser
     )
     result = coordinator.scan(args.target)
 
@@ -153,6 +156,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="model-routing config file (omit to use PARATZ_* env or offline stub)",
     )
     p_scan.add_argument("--out-dir", default="paratz-out", help="output directory")
+    p_scan.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="disable the headless browser (skips XSS proof; needs paratz[browser] otherwise)",
+    )
     p_scan.add_argument(
         "--fail-on",
         default="high",

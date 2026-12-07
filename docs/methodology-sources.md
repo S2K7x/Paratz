@@ -51,6 +51,25 @@ of engagement), sends only read-only GETs, and the deterministic cross-account
 oracle proves any finding. The model widens *where to look*; it cannot forge a
 read, create a finding, or exclude a real candidate.
 
+## XSS (`knowledge/xss.py`)
+
+Distilled from:
+
+- **OWASP WSTG** — Testing for Reflected/Stored Cross Site Scripting
+  (WSTG-INPV-01/02).
+- **PortSwigger Web Security Academy** — Cross-site scripting: the injection
+  *contexts* (HTML text, attribute, JS string, URL) and the cheat sheet.
+- **HackTricks** — XSS.
+- **PayloadsAllTheThings** — XSS Injection.
+
+XSS is proven by **execution in a real headless browser, not reflection**. The
+model only names which *contexts* to try (e.g. `html-text`, `img-onerror`,
+`attr-break-dq`); Paratz maps each to a fixed payload template that calls only a
+unique marker (`window.__paratz_mark('<nonce>')`) and nothing else. So the model
+can prioritize real contexts, but no model output becomes script, nothing
+destructive runs, and the browser’s execution of the marker — reproduced with a
+fresh nonce — is the proof.
+
 See
 [docs/architecture.md](architecture.md) (“Model routing”) and
 [docs/adr/0007-model-routing.md](adr/0007-model-routing.md).

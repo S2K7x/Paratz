@@ -1,0 +1,60 @@
+"""Headless-browser probe interface.
+
+XSS is proven by **execution, not reflection**: a payload appearing in the HTML
+proves nothing (it may be escaped or inert); what proves a cross-site scripting
+flaw is that an injected script actually *runs* in a browser. So the XSS
+validator does not inspect HTML — it asks a ``BrowserProbe`` to load the page
+with a payload that calls a unique marker, and reports whether that marker fired.
+
+Implementations:
+
+- ``PlaywrightBrowserProbe`` — a real headless Chromium (optional dependency),
+  used for live scans. The ground truth.
+- ``InProcessBrowserProbe`` — a deterministic, offline stand-in used by the test
+  suite: it fetches the page and decides, by parsing the HTML, whether a browser
+  *would* run the marker (script element / event handler / javascript: URI). It
+  models execution faithfully enough to test the wiring with no browser, exactly
+  as the in-process HTTP client stands in for the network.
+- ``NoopBrowserProbe`` — never reports execution; the safe default when no
+  browser is configured, so XSS testing simply finds nothing rather than erroring.
+"""
+
+from __future__ import annotations
+
+import abc
+from dataclasses import dataclass
+
+
+@dataclass
+class BrowserResult:
+    """The outcome of loading one payload in the browser."""
+
+    executed: bool  # did our injected marker actually run?
+    marker: str
+    context: str = ""  # which injection context produced it
+    detail: str = ""
+
+
+class BrowserProbe(abc.ABC):
+    """Loads a URL with a payload and reports whether the marker executed.
+
+    The payload is carried in ``params`` (already built by the validator); it
+    always calls ``window.__paratz_mark('<marker>')`` and nothing else, so a
+    fired marker is unambiguous proof that *our* injection ran, and the probe
+    never executes attacker-controlled or destructive script.
+    """
+
+    name: str = "abstract"
+
+    @abc.abstractmethod
+    def execute(
+        self,
+        url: str,
+        params: dict[str, str],
+        headers: dict[str, str] | None,
+        marker: str,
+    ) -> BrowserResult:
+        raise NotImplementedError
+
+    def close(self) -> None:
+        """Release any resources (a real browser). No-op by default."""

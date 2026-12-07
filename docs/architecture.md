@@ -106,6 +106,18 @@ the call with the agent's role so routing picks the right model. The model
   accounts own** and the cross-account oracle proves any finding. This lets the
   model recover a reference the URL did not expose (e.g. `id`), yet it cannot
   forge a victim id, create a finding, or exclude a real candidate.
+- `XssAgent` asks which injection *contexts* to try (`knowledge/xss.py`, from
+  OWASP WSTG / PortSwigger / HackTricks / PayloadsAllTheThings). The model only
+  names contexts; **Paratz builds the payloads** from fixed templates that call
+  only a unique marker, and a `BrowserProbe` proves XSS by **execution** — the
+  marker firing in a real headless browser, reproduced with a fresh nonce — not
+  by reflection. No model output becomes script.
+
+The XSS stage uses a **headless-browser probe** (`browser/`): the real
+`PlaywrightBrowserProbe` for live scans, a deterministic `InProcessBrowserProbe`
+stand-in for offline tests, and a `NoopBrowserProbe` default so the stage is
+inert until a browser is enabled — mirroring how the sandbox and HTTP client have
+real and in-process forms.
 
 This is the trust split that lets a cheap local model be useful safely: it
 widens and orders the search; code bounds it and validators prove it. See

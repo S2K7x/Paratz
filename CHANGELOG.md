@@ -7,6 +7,23 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- v0.4 (in progress) — **reflected XSS, proven by a headless browser** (CWE-79).
+  A new `XssAgent` and `XssValidator` prove XSS by **execution, not reflection**:
+  a `BrowserProbe` loads the page with a payload that calls a unique marker and
+  reports whether it fired. Implementations: `PlaywrightBrowserProbe` (real
+  headless Chromium, optional `[browser]` extra) for live scans;
+  `InProcessBrowserProbe`, a deterministic offline stand-in that parses HTML to
+  decide whether a browser *would* run the marker, so the suite proves the logic
+  with no browser; and `NoopBrowserProbe`, the safe default (XSS runs but proves
+  nothing until a real browser is supplied, enabled via `build_browser` / the
+  CLI, disabled with `scan --no-browser`). A model-guided step (cited brief in
+  `knowledge/xss.py` from OWASP WSTG / PortSwigger / HackTricks /
+  PayloadsAllTheThings) chooses which injection contexts to try; **Paratz builds
+  every payload from a fixed template that only calls the marker**, so no model
+  output becomes script and nothing destructive runs. Verified both offline
+  (in-process probe vs a vulnerable/escaped/attribute fixture) and against a
+  **real headless Chromium** (an opt-in integration test). Coordinator spawns one
+  ephemeral XSS worker per injection point; `RunResult.xss_points_tested` added.
 - v0.4 (in progress) — **model-guided IDOR reference-parameter step, grounded in
   methodology**. The coordinator's IDOR stage now asks the routed model (idor
   role) which request parameters look like direct object references, using a

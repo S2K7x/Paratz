@@ -50,6 +50,14 @@ Install the model backend with `pip install 'paratz[llm]'` (LiteLLM — any
 provider, incl. local Ollama/vLLM). See
 [docs/adr/0007-model-routing.md](docs/adr/0007-model-routing.md).
 
+### Headless browser (for XSS)
+
+XSS is proven by **execution in a real browser**, not reflection. Install the
+browser backend with `pip install 'paratz[browser]'` (Playwright). A scan uses it
+automatically; pass `scan --no-browser` to skip XSS. If a Chromium lives outside
+the Playwright cache, point at it with `PARATZ_BROWSER_EXECUTABLE=/path/to/chrome`.
+Without a browser the XSS stage runs but reports nothing (it never guesses).
+
 Only test systems you are authorized to test — see [RESPONSIBLE_USE.md](RESPONSIBLE_USE.md).
 Paratz refuses to run without a rules-of-engagement file and enforces its scope
 (deny-by-default) in code.
@@ -80,9 +88,10 @@ src/paratz/        core package (coordinator, scope, roe, findings, sarif, audit
   llm/             model-agnostic provider interface: per-task routing (head vs
                    workers), LiteLLM backend, offline stub, config/env builder
   sandbox/         isolated tool execution (+ safe no-op)
-  agents/          worker agents (mapper, sqli)
-  validators/      deterministic prove-before-report checks (sqli)
-  knowledge/       cited methodology briefs that ground the model (sqli)
+  agents/          worker agents (mapper, sqli, idor, xss)
+  validators/      deterministic prove-before-report checks (sqli, idor, xss)
+  browser/         headless-browser probes for XSS (playwright + offline stand-in)
+  knowledge/       cited methodology briefs that ground the model (sqli, idor, xss)
 tests/             standard-library unit tests (+ in-process vulnerable fixture)
 docs/              PRD, architecture, ADRs, threat model, plan
 ```
