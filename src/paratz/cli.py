@@ -438,6 +438,8 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     print(f"  injection points tested: {result.injection_points_tested}")
     print(f"  proven findings: {sum(1 for f in result.findings if f.is_reportable)}")
     print(f"  highest proven severity: {result.highest_severity}")
+    if not result.exploitation:
+        print("  impact level off: points were listed, nothing was attacked")
     if result.errors:
         print(f"  ERRORS: {len(result.errors)} injection point(s) could not be tested")
     print(f"  report: {out_dir / 'report.md'}")
@@ -462,9 +464,15 @@ def _cmd_serve(args: argparse.Namespace) -> int:
 
     runs_dir = Path(args.runs_dir)
     if not runs_dir.is_dir():
-        print(f"runs directory not found: {runs_dir}", file=sys.stderr)
-        print("Scan first (paratz scan ... --out-dir DIR) or pass --runs-dir.", file=sys.stderr)
-        return 2
+        # On a fresh project the UI is where the first scan is launched, so
+        # create the runs folder — but only next to an existing folder (a
+        # mistyped path is an error) and never for a read-only viewer.
+        if args.read_only or not runs_dir.parent.is_dir() or runs_dir.exists():
+            print(f"runs directory not found: {runs_dir}", file=sys.stderr)
+            print("Scan first (paratz scan ... --out-dir DIR) or pass --runs-dir.", file=sys.stderr)
+            return 2
+        runs_dir.mkdir()
+        print(f"created the runs directory: {runs_dir.resolve()}")
     if args.host not in LOOPBACK_NAMES:
         print(
             f"WARNING: serving on {args.host}, not only this machine. Scan results "

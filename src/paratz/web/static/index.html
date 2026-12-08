@@ -64,7 +64,8 @@
           </div>
           <div class="empty" id="runs-empty" hidden>
             <p>No scans found in <span class="mono" id="runs-root"></span>.</p>
-            <p>Run a scan against a target you are authorized to test, then refresh:</p>
+            <p id="empty-launch" hidden>Start one from this page: <a class="btn sm" href="#/new">New scan <span aria-hidden="true">→</span></a></p>
+            <p>Or from a terminal, then refresh:</p>
             <pre>paratz init-roe
 paratz scan --target URL --roe paratz.roe.json --out-dir paratz-out/my-scan</pre>
           </div>
@@ -275,6 +276,8 @@ paratz scan --target URL --roe paratz.roe.json --out-dir paratz-out/my-scan</pre
       <ul class="legend">
         <li><span class="pill complete">complete</span> every point was tested — 0 findings is a real result.</li>
         <li><span class="pill incomplete">incomplete</span> some points could not be tested; absence of findings there proves nothing.</li>
+        <li><span class="pill partial">partial</span> you left tests out of the plan; those were not run.</li>
+        <li><span class="pill map-only">map-only</span> impact level off: points listed, nothing attacked.</li>
         <li><span class="pill stopped">stopped</span> you stopped it; what it proved is real, the rest was not tested.</li>
         <li><span class="pill refused">refused</span> the target was outside your rules of engagement; nothing was sent.</li>
       </ul>
@@ -286,11 +289,14 @@ paratz scan --target URL --roe paratz.roe.json --out-dir paratz-out/my-scan</pre
       <p class="fit" id="tour-fit"></p>
     </div>
     <div class="tour-slide" data-slide="3" hidden>
-      <h2>Three commands to start</h2>
-      <pre>paratz setup     # check this machine, write the project files
-paratz scan --target URL --roe paratz.roe.json --out-dir paratz-out/first
-paratz serve     # this dashboard</pre>
-      <p class="muted">The checklist on the dashboard follows your progress. Reopen this guide any time from <b>? Guide</b>.</p>
+      <h2>Your first scan</h2>
+      <ol class="pipeline">
+        <li><span class="no">01</span><b>Setup</b><span>in a terminal: <span class="mono">paratz setup</span> checks this machine and writes your rules of engagement.</span></li>
+        <li><span class="no">02</span><b>New scan</b><span>enter a target you are authorized to test; Paratz checks it against your scope.</span></li>
+        <li><span class="no">03</span><b>Review</b><span>the Threat model lists every planned test: untick what you don't want, then approve.</span></li>
+        <li><span class="no">04</span><b>Watch</b><span>Live run follows the scan; stop it at any time. Results land on the dashboard.</span></li>
+      </ol>
+      <p class="muted">Prefer the terminal or CI? <span class="mono">paratz scan --target URL --roe paratz.roe.json --out-dir paratz-out/first</span> runs the same scan. The checklist on the dashboard follows your progress; reopen this guide from <b>? Guide</b>.</p>
     </div>
     <div class="tour-foot">
       <div class="dots" id="tour-dots" aria-hidden="true"></div>

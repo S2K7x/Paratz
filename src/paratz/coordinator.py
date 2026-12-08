@@ -57,6 +57,11 @@ class RunResult:
     # Stopped on request (UI "Stop" button): the points not reached are listed
     # in ``errors`` too, so a stopped run is never mistaken for a complete one.
     stopped: bool = False
+    # False when the impact level is off: points were listed, nothing was
+    # attacked, so 0 findings proves nothing.
+    exploitation: bool = True
+    # Test ids left out of the reviewed plan (they did not run).
+    not_selected: list[str] = field(default_factory=list)
 
     @property
     def highest_severity(self) -> str:
@@ -295,8 +300,23 @@ class Coordinator:
             return self.approved is None or tid in self.approved
 
         all_points = injection_points(target)
+        not_selected: list[str] = []
         if self.approved is not None:
-            self.audit.record("plan_approved", approved=sorted(self.approved)[:200])
+            # Only tests the user could select count as left out: without a
+            # real browser the plan offers no XSS test, so none was declined.
+            kinds = ("sqli",) if isinstance(self.browser, NoopBrowserProbe) else ("sqli", "xss")
+            every = [test_id(k, p.param) for k in kinds for p in all_points]
+            every += [
+                test_id("idor", p.param, p.attacker.name, p.victim.name)
+                for p in idor_probes(target, self.roe.accounts)
+            ]
+            not_selected = sorted({t for t in every if t not in self.approved})
+            self.audit.record(
+                "plan_approved",
+                approved=sorted(self.approved)[:200],
+                not_selected=not_selected[:200],
+            )
+        exploitation = self.roe.impact_level.allows_exploitation
 
         findings: list[Finding] = []
         errors: list[str] = []
@@ -445,18 +465,23 @@ class Coordinator:
         if len(findings) != raw_count:
             self.audit.record("dedup", raw=raw_count, deduped=len(findings))
 
+        # With the impact level off, workers list each point and send nothing:
+        # report 0 tested, never "N tested, 0 found".
+        tested = (len(points), len(probes), len(xss_points)) if exploitation else (0, 0, 0)
         self.audit.record(
             "run_end",
             target=target,
             endpoints=len(mapped["endpoints"]),
-            injection_points=len(points),
-            idor_probes=len(probes),
-            xss_points=len(xss_points),
+            injection_points=tested[0],
+            idor_probes=tested[1],
+            xss_points=tested[2],
             consensus_runs=self.consensus.runs,
             findings=len(findings),
             errors=len(errors),
             stopped=was_stopped,
-            not_tested=not_tested["count"],
+            not_tested=not_tested["count"] if exploitation else 0,
+            exploitation=exploitation,
+            not_selected=len(not_selected),
         )
         return RunResult(
             target=target,
@@ -464,9 +489,11 @@ class Coordinator:
             reason=decision.reason,
             endpoints=mapped["endpoints"],
             findings=findings,
-            injection_points_tested=len(points),
-            idor_probes_tested=len(probes),
-            xss_points_tested=len(xss_points),
+            injection_points_tested=tested[0],
+            idor_probes_tested=tested[1],
+            xss_points_tested=tested[2],
             errors=errors,
             stopped=was_stopped,
+            exploitation=exploitation,
+            not_selected=not_selected,
         )

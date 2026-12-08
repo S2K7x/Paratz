@@ -211,9 +211,20 @@ def tips(
                         )
                     )
 
+    # Runs that attacked something (a map-only run sent no attack).
     finished = [
-        r for r in runs if getattr(r, "status", "") in ("complete", "incomplete", "stopped")
+        r
+        for r in runs
+        if getattr(r, "status", "") in ("complete", "partial", "incomplete", "stopped")
     ]
+    if any(getattr(r, "status", "") == "map-only" for r in runs):
+        out.append(
+            Tip(
+                "map-only",
+                "info",
+                "A map-only scan ran with impact level off: it listed the points and sent no attack, so its 0 findings proves nothing.",
+            )
+        )
     if any(getattr(r, "status", "") == "refused" for r in runs):
         out.append(
             Tip(

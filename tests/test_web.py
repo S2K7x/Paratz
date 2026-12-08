@@ -13,6 +13,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from fixtures.vulnerable_app import make_app
 
@@ -232,7 +233,22 @@ class TestServeCli(unittest.TestCase):
         from paratz.cli import main
 
         with tempfile.TemporaryDirectory() as d:
-            self.assertEqual(main(["serve", "--runs-dir", str(Path(d) / "nope")]), 2)
+            # No parent folder: a mistyped path, not a fresh project.
+            self.assertEqual(main(["serve", "--runs-dir", str(Path(d) / "a" / "nope")]), 2)
+            # A read-only viewer never creates anything.
+            self.assertEqual(main(["serve", "--read-only", "--runs-dir", str(Path(d) / "x")]), 2)
+            self.assertFalse((Path(d) / "x").exists())
+
+    def test_fresh_project_creates_the_runs_dir(self):
+        from paratz.cli import main
+
+        with (
+            tempfile.TemporaryDirectory() as d,
+            mock.patch("paratz.web.server.make_server", side_effect=OSError("port busy")),
+        ):
+            runs = Path(d) / "paratz-out"
+            self.assertEqual(main(["serve", "--runs-dir", str(runs)]), 2)
+            self.assertTrue(runs.is_dir())
 
 
 if __name__ == "__main__":

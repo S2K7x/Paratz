@@ -337,3 +337,6 @@ summary:hover { color: var(--ink); }
 @media (max-width: 760px) {
   #plan.screen { margin: -22px -16px -30px; padding: 26px 18px 32px; }
 }
+.pill.partial, .pill.map-only { color: var(--warn); border-color: rgba(217,138,74,.5); }
+#roe-file, #live-note, .kv .v { overflow-wrap: anywhere; }
+h1[tabindex="-1"]:focus { outline: none; }

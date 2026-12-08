@@ -152,6 +152,14 @@ class Scope:
         scheme = (parsed.scheme or "").lower()
         if scheme not in ALLOWED_SCHEMES:
             return Decision(False, f"scheme {scheme!r} is not allowed (only http/https)")
+        if parsed.username is not None or parsed.password is not None:
+            # They would be written to the audit log and the report. Sessions
+            # belong in the RoE accounts' headers. (The URL is not echoed back.)
+            return Decision(
+                False,
+                "credentials in the URL are not allowed (they would be logged); "
+                "put session headers in the rules of engagement accounts instead",
+            )
         if host is None:
             return Decision(False, f"no host could be parsed from {url!r}")
         if not self._host_allowed(host):

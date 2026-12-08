@@ -65,6 +65,10 @@ switch, and rate-limiting policy.
   `//`, `.`/`..`), and `/x/*` also denies `/x`; matching is case-insensitive
   on every OS; allow-list host patterns are limited to an exact host or
   `*.domain`; only `http`/`https` URLs are in scope.
+- URLs carrying credentials (`user:pw@host`) are refused: they would end up
+  in the audit log and the report. Session headers go in the RoE accounts.
+- `paratz serve`: the HTTP handler times out idle connections after 30 s, so
+  a client that never sends its body cannot hold a thread.
 
 ### Fixed
 - A network failure no longer crashes the CLI: the point is recorded, the
@@ -80,6 +84,24 @@ switch, and rate-limiting policy.
 - Output says "candidate endpoints … not fetched" instead of "mapped": the
   mapper lists paths, it does not crawl yet.
 - CI checks formatting (`ruff format --check`, pinned ruff version).
+- Honest run statuses (GUI QA pass): a scan at impact level `off` is
+  `map-only` (points listed, nothing attacked, "tested 0") instead of
+  `complete`; a scan whose approved plan left tests out is `partial`, and the
+  report lists them under "Left out of the plan" (`run_end` records
+  `exploitation` and `not_selected`).
+- `paratz serve` on a fresh project creates the `paratz-out` folder (not in
+  read-only mode) instead of refusing to start.
+- Live run: the proven count matches the final result once the scan ends
+  (proofs of the same flaw are merged, and this is said); a scan started from
+  the CLI is picked up while the screen is open; the dashboard reloads when a
+  scan finishes.
+- The guide and the empty dashboard point to the New scan screen, not only
+  the CLI; the plan can be reviewed in read-only mode.
+- New scan: targets over 2048 characters are refused in the preview, not only
+  at launch; IPv6 targets get an `ipv6-` run name.
+- Durations over an hour read `1h05m`; the model column shows `offline` for
+  the offline stub; focus moves to the heading on each screen change; long
+  paths wrap on small screens.
 
 ## [0.3.0] - 2026-12-08
 

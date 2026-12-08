@@ -37,11 +37,13 @@ function when(ts) {
 function duration(sec) {
   if (sec === null || sec === undefined) return "—";
   if (sec < 1) return "<1s";
-  const m = Math.floor(sec / 60), s = Math.round(sec % 60);
+  const total = Math.round(sec);
+  const h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), s = total % 60;
+  if (h) return `${h}h${String(m).padStart(2, "0")}m`;
   return m ? `${m}m${String(s).padStart(2, "0")}s` : `${s}s`;
 }
 function statusPill(status) {
-  const known = ["complete", "incomplete", "stopped", "refused", "interrupted", "running"];
+  const known = ["complete", "partial", "map-only", "incomplete", "stopped", "refused", "interrupted", "running"];
   return el("span", { cls: `pill ${known.includes(status) ? status : ""}`, text: status || "unknown" });
 }
 function sevBadge(sev) {
@@ -61,7 +63,14 @@ function show(screen, marker) {
     if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
   }
   window.scrollTo(0, 0);
+  // Move focus to the new screen's title, so keyboard and screen-reader users
+  // land on what changed (not on the page start). Skipped on the first load.
+  if (booted) {
+    const h1 = document.querySelector(`#${screen} h1`);
+    if (h1) { h1.tabIndex = -1; h1.focus({ preventScroll: true }); }
+  }
 }
+let booted = false;
 function route() {
   const m = location.hash.match(/^#\/run\/([0-9a-f]{12})$/);
   if (m) {
@@ -185,6 +194,12 @@ async function showRun(id) {
   } else if (run.status === "incomplete") {
     warn.hidden = false;
     warn.textContent = `INCOMPLETE — ${run.errors} point(s) could not be tested (e.g. target unreachable). The absence of findings on those points proves nothing; see report.md in the output dir.`;
+  } else if (run.status === "map-only") {
+    warn.hidden = false;
+    warn.textContent = "MAP ONLY — the impact level was off: points were listed, no attack was sent. 0 findings here proves nothing; scan again with impact level moderate (if authorized).";
+  } else if (run.status === "partial") {
+    warn.hidden = false;
+    warn.textContent = `PARTIAL — ${run.not_selected} test(s) were left out of the approved plan and did not run (listed in report.md). No finding there proves nothing.`;
   } else if (run.status === "stopped") {
     warn.hidden = false;
     warn.textContent = `STOPPED — the scan was stopped before the end. What it proved is real; the points it did not reach were not tested (see report.md).`;
@@ -539,8 +554,10 @@ async function loadPreview() {
 function updateLaunch() {
   const running = job && job.state === "running";
   const nameOk = NAME_RE.test($("scan-name").value.trim());
+  // Reviewing the plan is allowed even when launching is off (read-only):
+  // the Threat model screen then offers the terminal command instead.
   const ready = Boolean(
-    meta.launch.enabled && preview && preview.roe.state === "ok" && preview.target && preview.target.allowed
+    preview && preview.roe.state === "ok" && preview.target && preview.target.allowed
     && $("scan-ack").checked && nameOk && !running,
   );
   $("launch").disabled = !ready;
@@ -643,21 +660,30 @@ function jobStatus(j) {
   if (j.state === "failed") return "failed";
   if (j.state === "stopped") return "stopped";
   if (!j.authorized) return "refused";
-  return j.errors ? "incomplete" : "complete";
+  if (j.errors) return "incomplete";
+  if (j.exploitation === false) return "map-only";
+  return j.not_selected ? "partial" : "complete";
 }
 
 async function pollJob() {
   clearTimeout(jobTimer);
+  const before = job && job.state;
   try {
     const j = await api("/api/scans/active");
     renderLive(j);
     renderJob(j);
   } catch (_) { /* keep the last state; retry below */ }
-  if (job && job.state === "running") {
-    jobTimer = setTimeout(pollJob, 1500);
-  } else {
+  const running = job && job.state === "running";
+  if (before === "running" && !running) {
     loadRuns();
     loadOnboarding();
+  }
+  if (running) {
+    jobTimer = setTimeout(pollJob, 1500);
+  } else if (!document.hidden && (!$("live").hidden || !$("new").hidden || !$("plan").hidden)) {
+    // Idle: keep watching slowly, so a scan started elsewhere (another tab,
+    // the API) shows up here without a reload.
+    jobTimer = setTimeout(pollJob, 5000);
   }
 }
 
@@ -858,8 +884,11 @@ function renderWorkers(live, running) {
   box.replaceChildren(...rows);
 }
 
-function renderVerdicts(live, running) {
-  $("proven-title").textContent = `Proven · ${live.proven_total}`;
+function renderVerdicts(live, running, j) {
+  // Once the scan ends, count findings as the report does: the proofs of one
+  // flaw (e.g. both IDOR directions) are merged into a single finding.
+  const final = !running && j && (j.state === "done" || j.state === "stopped") ? j.proven : null;
+  $("proven-title").textContent = `Proven · ${final ?? live.proven_total}`;
   const rows = [
     ...live.proven.map((v) => workerRow("dot high", "", v.stage, pointText(v), `${v.confirmed}/${v.runs}`, "g")),
     ...live.checking.map((v) => workerRow("live", "", v.stage, pointText(v), `checking ${v.confirmed}/${v.runs}`)),
@@ -868,6 +897,8 @@ function renderVerdicts(live, running) {
     rows.push(el("p", { cls: "muted-note", text: running
       ? "Nothing proven yet."
       : "Nothing proven. On a complete scan, that is a real result." }));
+  } else if (final !== null && live.proven_total > final) {
+    rows.push(el("p", { cls: "muted-note", text: `${live.proven_total} proofs, reported as ${final} finding${final === 1 ? "" : "s"}: proofs of the same flaw are merged.` }));
   }
   $("live-proven").replaceChildren(...rows);
 
@@ -919,11 +950,13 @@ function renderLive(j) {
   else if (j.state === "failed") { st.classList.add("err"); st.textContent = `The scan failed: ${j.error}`; }
   else if (j.state === "stopped") st.textContent = "Stopped by you. What was proven is real; the points not reached are listed as not tested in report.md.";
   else if (status === "incomplete") st.textContent = `${j.errors} point(s) could not be tested (e.g. target unreachable): no finding there proves nothing.`;
+  else if (status === "map-only") st.textContent = "Impact level off: the points were listed, no attack was sent. 0 findings proves nothing.";
+  else if (status === "partial") st.textContent = `${j.not_selected} test(s) were left out of the plan and did not run.`;
   else if (live.refused) { st.classList.add("err"); st.textContent = `Refused: ${live.refused}. Nothing was sent.`; }
 
   renderCoverage(live, running);
   renderWorkers(live, running);
-  renderVerdicts(live, running);
+  renderVerdicts(live, running, j);
 
   const actions = $("live-actions");
   actions.replaceChildren();
@@ -971,16 +1004,21 @@ document.addEventListener("DOMContentLoaded", async () => {
   initNewScan();
   $("live-stop").addEventListener("click", stopScan);
   initPlan();
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && (!$("live").hidden || !$("new").hidden || !$("plan").hidden)) pollJob();
+  });
   window.addEventListener("hashchange", route);
   try {
     meta = await api("/api/meta");
     $("version").textContent = `PARATZ ${meta.version}`;
     $("mode").textContent = meta.launch.enabled ? "LOCAL LAUNCH ENABLED" : "READ-ONLY VIEWER";
+    $("empty-launch").hidden = !meta.launch.enabled;
     $("runs-root").textContent = meta.runs_root;
   } catch (_) { /* status line reports the failure below */ }
   initTour();
   await Promise.all([loadRuns(), loadOnboarding()]);
   route();
+  booted = true;
   if (store.get("welcomed") !== "1") openTour();
   setInterval(() => {
     if (!document.hidden && !$("dash").hidden) { loadRuns(); loadOnboarding(); }

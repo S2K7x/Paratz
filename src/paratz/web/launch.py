@@ -58,8 +58,13 @@ def load_roe(project: Path) -> tuple[RulesOfEngagement | None, str, str]:
 
 
 def suggest_name(target: str, now: float | None = None) -> str:
-    host = (urlsplit(target).hostname or "scan").lower()
+    try:
+        host = (urlsplit(target).hostname or "scan").lower()
+    except ValueError:
+        host = "scan"
     slug = re.sub(r"[^a-z0-9]+", "-", host).strip("-")[:40] or "scan"
+    if ":" in host:  # IPv6: "::1" would otherwise become just "1"
+        slug = f"ipv6-{slug}"
     return f"{slug}-{time.strftime('%Y%m%d-%H%M%S', time.localtime(now))}"
 
 
@@ -94,7 +99,14 @@ def preview(project: Path, target: str | None) -> dict[str, Any]:
             accounts=[a.name for a in roe.accounts],
         )
     if target:
-        target = target.strip()[:MAX_TARGET_LEN]
+        target = target.strip()
+        if len(target) > MAX_TARGET_LEN:
+            out["target"] = {
+                "allowed": False,
+                "reason": f"the target URL is too long (max {MAX_TARGET_LEN} characters)",
+            }
+            out["suggested_name"] = suggest_name(target[:MAX_TARGET_LEN])
+            return out
         if roe is None:
             out["target"] = {"allowed": False, "reason": "no valid rules of engagement yet"}
         else:
@@ -116,7 +128,10 @@ def plan_for(
     if not target:
         out["message"] = "enter a target on the New scan screen first"
         return out
-    target = target.strip()[:MAX_TARGET_LEN]
+    target = target.strip()
+    if len(target) > MAX_TARGET_LEN:
+        out["message"] = f"the target URL is too long (max {MAX_TARGET_LEN} characters)"
+        return out
     decision = roe.scope.authorize(target)
     if not decision.allowed:
         out["message"] = f"refused: {decision.reason}"
@@ -159,6 +174,8 @@ class ScanJob:
     authorized: bool = True
     run_id: str | None = None
     stopping: bool = False
+    exploitation: bool = True
+    not_selected: int = 0
     recent: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
@@ -305,6 +322,8 @@ class ScanManager:
             job.authorized = result.authorized
             job.proven = sum(1 for f in result.findings if f.is_reportable)
             job.errors = len(result.errors)
+            job.exploitation = result.exploitation
+            job.not_selected = len(result.not_selected)
             job.state = "stopped" if result.stopped else "done"
         except Exception as exc:  # noqa: BLE001 (report any failure to the UI)
             job.state = "failed"

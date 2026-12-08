@@ -106,6 +106,9 @@ class ParatzHandler(BaseHTTPRequestHandler):
     hosts: set[str]
     quiet: bool = False
     manager: ScanManager
+    # A client that announces a body it never sends must not hold a thread
+    # forever (socket timeout, applied by StreamRequestHandler.setup).
+    timeout = 30
     token: str
     launch_enabled: bool = False
     launch_reason: str = ""

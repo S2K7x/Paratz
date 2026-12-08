@@ -47,6 +47,29 @@ def to_markdown(result: RunResult) -> str:
         f"XSS points tested: {result.xss_points_tested}",
         "",
     ]
+    if not result.exploitation:
+        lines += [
+            "## Map only: nothing was attacked",
+            "",
+            (
+                "The impact level was `off`: injection points were listed, but no "
+                "attack was sent. The absence of findings proves nothing; scan again "
+                "with impact level `moderate` (if authorized) to test them."
+            ),
+            "",
+        ]
+    if result.not_selected:
+        lines += [
+            "## Left out of the plan",
+            "",
+            (
+                "These tests were not in the approved plan, so they did not run and "
+                "the absence of a finding there proves nothing:"
+            ),
+            "",
+            *[f"- `{t}`" for t in result.not_selected],
+            "",
+        ]
     if result.errors:
         lines += [
             "## Errors (scan incomplete)",

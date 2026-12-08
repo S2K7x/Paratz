@@ -47,7 +47,9 @@ class RunSummary:
     id: str
     directory: str
     target: str
-    status: str  # complete | incomplete | stopped | refused | interrupted | running
+    # complete | partial (tests left out of the plan) | map-only (impact off)
+    # | incomplete | stopped | refused | interrupted | running
+    status: str
     started: float | None
     ended: float | None
     authorized_by: str = ""
@@ -56,6 +58,7 @@ class RunSummary:
     proven: int = 0
     points_tested: int = 0
     errors: int = 0
+    not_selected: int = 0
     reason: str = ""
     is_latest_in_directory: bool = False
     findings: list[FindingSummary] = field(default_factory=list)
@@ -75,7 +78,7 @@ class RunSummary:
 
 
 # Statuses whose findings.sarif describes the run (stopped runs keep what they proved).
-FINISHED = ("complete", "incomplete", "stopped")
+FINISHED = ("complete", "partial", "map-only", "incomplete", "stopped")
 
 
 def _read_bounded(path: Path, limit: int) -> str | None:
@@ -115,7 +118,10 @@ def _model_name(models: Any) -> str:
         value = models.get("coordinator") or models.get("default")
         if value is None and models:
             value = next(iter(models.values()))
-        return str(value) if value is not None else ""
+        if value is None:
+            return ""
+        # The built-in offline engine is called "stub" internally.
+        return "offline" if str(value) == "stub" else str(value)
     return ""
 
 
@@ -199,10 +205,17 @@ def runs_in_directory(directory: Path) -> list[RunSummary]:
                 + _count(event.get("xss_points"))
                 - _count(event.get("not_tested")),  # stopped before reaching them
             )
+            current.not_selected = _count(event.get("not_selected"))
             if event.get("stopped"):
                 current.status = "stopped"
+            elif current.errors:
+                current.status = "incomplete"
+            elif event.get("exploitation") is False:
+                current.status = "map-only"
+            elif current.not_selected:
+                current.status = "partial"
             else:
-                current.status = "incomplete" if current.errors else "complete"
+                current.status = "complete"
             current = None
 
     if runs:
