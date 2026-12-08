@@ -7,6 +7,10 @@
 The scan exit code is non-zero when a proven finding at or above the severity
 gate exists (so it can fail a CI job); it is also non-zero when the target is
 refused for being out of scope.
+
+Exit codes: 0 ok, 1 severity gate reached, 2 invalid/missing rules of
+engagement, 3 target refused (out of scope), 4 scan incomplete (some injection
+points could not be tested, e.g. the target was unreachable).
 """
 
 from __future__ import annotations
@@ -85,6 +89,9 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print(f"invalid rules of engagement: {exc}", file=sys.stderr)
         return 2
+    except OSError as exc:
+        print(f"could not read rules of engagement {args.roe}: {exc}", file=sys.stderr)
+        return 2
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -116,6 +123,8 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     print(f"  injection points tested: {result.injection_points_tested}")
     print(f"  proven findings: {sum(1 for f in result.findings if f.is_reportable)}")
     print(f"  highest proven severity: {result.highest_severity}")
+    if result.errors:
+        print(f"  ERRORS: {len(result.errors)} injection point(s) could not be tested")
     print(f"  report: {out_dir / 'report.md'}")
 
     gate = Severity(args.fail_on)
@@ -123,6 +132,10 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     if top is not None and top.rank >= gate.rank:
         print(f"severity gate: {top.value} >= {gate.value}", file=sys.stderr)
         return 1
+    if result.errors:
+        for err in result.errors:
+            print(f"error: {err}", file=sys.stderr)
+        return 4
     return 0
 
 

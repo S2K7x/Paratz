@@ -13,7 +13,36 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .scope import Scope
+from .scope import Scope, validate_allowed_host_pattern
+
+
+def _consensus_runs(data: dict) -> int:
+    value = data.get("consensus_runs", 1)
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        raise ValueError(f"'consensus_runs' must be an integer, got {value!r}")  # noqa: TRY004
+    return max(1, int(value))
+
+
+def _account_list(data: dict) -> list:
+    accounts = data.get("accounts")
+    if accounts is None:
+        return []
+    if not isinstance(accounts, list):
+        raise ValueError(  # noqa: TRY004 - ValueError is the clean CLI error
+            f"'accounts' must be a list of objects, got {type(accounts).__name__}"
+        )
+    return accounts
+
+
+def _string_list(section: dict, key: str) -> list[str]:
+    """A scope list must be a JSON array of strings (a bare string is an error,
+    not a list of single characters)."""
+    value = section.get(key)
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise ValueError(f"'scope.{key}' must be a list of strings, got {value!r}")
+    return list(value)
 
 
 @dataclass
@@ -34,13 +63,27 @@ class Account:
 
     @classmethod
     def from_dict(cls, data: dict) -> Account:
-        name = str(data.get("name", "")).strip()
+        if not isinstance(data, dict):
+            raise ValueError(  # noqa: TRY004 - ValueError is the clean CLI error
+                f"each account must be a JSON object, got {type(data).__name__}"
+            )
+        name = str(data.get("name") or "").strip()
         if not name:
             raise ValueError("each account must have a non-empty 'name'")
+        headers = data.get("headers")
+        if headers is None:
+            headers = {}
+        if not isinstance(headers, dict):
+            raise ValueError(f"account {name!r}: 'headers' must be a JSON object")  # noqa: TRY004
+        owned = data.get("owned_object_ids")
+        if owned is None:
+            owned = []
+        if not isinstance(owned, list):
+            raise ValueError(f"account {name!r}: 'owned_object_ids' must be a list")  # noqa: TRY004
         return cls(
             name=name,
-            headers={str(k): str(v) for k, v in dict(data.get("headers", {})).items()},
-            owned_object_ids=[str(v) for v in data.get("owned_object_ids", [])],
+            headers={str(k): str(v) for k, v in headers.items()},
+            owned_object_ids=[str(v) for v in owned],
         )
 
 
@@ -71,32 +114,48 @@ class RulesOfEngagement:
 
     @classmethod
     def from_dict(cls, data: dict) -> RulesOfEngagement:
-        authorized_by = str(data.get("authorized_by", "")).strip()
+        # Every structural problem becomes a ValueError (a clean CLI message),
+        # never an AttributeError/TypeError traceback; hence noqa TRY004 below.
+        if not isinstance(data, dict):
+            raise ValueError(  # noqa: TRY004
+                f"rules of engagement must be a JSON object, got {type(data).__name__}"
+            )
+        authorized_by = str(data.get("authorized_by") or "").strip()
         if not authorized_by:
             raise ValueError(
                 "rules of engagement must name who authorized the test "
                 "('authorized_by'); Paratz will not run without it"
             )
-        scope_data = data.get("scope", {})
+        scope_data = data.get("scope")
+        if scope_data is None:
+            scope_data = {}
+        if not isinstance(scope_data, dict):
+            raise ValueError(  # noqa: TRY004
+                f"'scope' must be a JSON object, got {type(scope_data).__name__}"
+            )
         scope = Scope(
-            allowed_hosts=list(scope_data.get("allowed_hosts", [])),
-            denied_hosts=list(scope_data.get("denied_hosts", [])),
-            allowed_cidrs=list(scope_data.get("allowed_cidrs", [])),
-            denied_paths=list(scope_data.get("denied_paths", [])),
+            allowed_hosts=_string_list(scope_data, "allowed_hosts"),
+            denied_hosts=_string_list(scope_data, "denied_hosts"),
+            allowed_cidrs=_string_list(scope_data, "allowed_cidrs"),
+            denied_paths=_string_list(scope_data, "denied_paths"),
         )
         if not (scope.allowed_hosts or scope.allowed_cidrs):
             raise ValueError(
                 "rules of engagement must define an allow list "
                 "('scope.allowed_hosts' or 'scope.allowed_cidrs')"
             )
+        for pattern in scope.allowed_hosts:
+            error = validate_allowed_host_pattern(pattern)
+            if error:
+                raise ValueError(error)
         return cls(
             authorized_by=authorized_by,
             scope=scope,
             impact_level=ImpactLevel(data.get("impact_level", "moderate")),
             allow_destructive=bool(data.get("allow_destructive", False)),
             max_requests_per_second=float(data.get("max_requests_per_second", 2.0)),
-            consensus_runs=max(1, int(data.get("consensus_runs", 1))),
-            accounts=[Account.from_dict(a) for a in data.get("accounts", [])],
+            consensus_runs=_consensus_runs(data),
+            accounts=[Account.from_dict(a) for a in _account_list(data)],
             notes=str(data.get("notes", "")),
         )
 

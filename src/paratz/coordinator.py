@@ -31,7 +31,7 @@ from .browser.base import BrowserProbe
 from .browser.noop import NoopBrowserProbe
 from .consensus import ConsensusPolicy, dedup, run_with_consensus
 from .findings import Finding, max_severity
-from .http import HttpClient, UrllibHttpClient
+from .http import HttpClient, TransportError, UrllibHttpClient
 from .knowledge import IDOR_METHODOLOGY
 from .llm.base import LLMProvider, Message, Role
 from .llm.stub import StubProvider
@@ -50,6 +50,9 @@ class RunResult:
     injection_points_tested: int = 0
     idor_probes_tested: int = 0
     xss_points_tested: int = 0
+    # Points that could not be tested (network failure, ...). A run with errors
+    # is incomplete: "no findings" does not mean "not vulnerable".
+    errors: list[str] = field(default_factory=list)
 
     @property
     def highest_severity(self) -> str:
@@ -172,7 +175,9 @@ class Coordinator:
         self.provider = provider or StubProvider()
         self.sandbox = sandbox or NoopSandbox()
         self.http = http or UrllibHttpClient(
-            max_requests_per_second=roe.max_requests_per_second
+            max_requests_per_second=roe.max_requests_per_second,
+            # Redirects are only followed to locations the RoE authorizes.
+            scope_check=roe.scope.is_authorized,
         )
         # Default is the offline no-op browser: the XSS stage runs but proves
         # nothing until a real browser is supplied (see browser.build_browser).
@@ -251,6 +256,18 @@ class Coordinator:
         mapped = MapperAgent().run(ctx, target)
 
         findings: list[Finding] = []
+        errors: list[str] = []
+
+        def guarded(detect, stage: str, url: str, param: str) -> list[Finding]:
+            # One unreachable point must not abort the run or lose the report:
+            # record the network failure and move on to the next point.
+            try:
+                return run_with_consensus(detect, self.consensus)
+            except TransportError as exc:
+                self.audit.record("worker_error", stage=stage, url=url, param=param, error=str(exc))
+                errors.append(f"{stage} {url} [{param}]: {exc}")
+                return []
+
         points = injection_points(target)
         for point in points:
             # Spawn a fresh worker per injection point (and per consensus run):
@@ -275,7 +292,7 @@ class Coordinator:
                 )
                 return found
 
-            findings.extend(run_with_consensus(detect_sqli, self.consensus))
+            findings.extend(guarded(detect_sqli, "sqli", point.url, point.param))
 
         # Authorization testing (IDOR) needs at least two authorized accounts
         # from the rules of engagement; with fewer, this stage is a no-op.
@@ -296,6 +313,7 @@ class Coordinator:
                 )
         probes = idor_probes(target, self.roe.accounts, extra_params=extra_params)
         for probe in probes:
+
             def detect_idor(probe: IdorProbe = probe) -> list[Finding]:
                 worker = IdorAgent()
                 self.audit.record(
@@ -318,13 +336,14 @@ class Coordinator:
                 )
                 return found
 
-            findings.extend(run_with_consensus(detect_idor, self.consensus))
+            findings.extend(guarded(detect_idor, "idor", probe.url, probe.param))
 
         # Reflected XSS: one ephemeral worker per injection point, proven by
         # in-browser execution. With the default no-op browser this stage runs
         # but proves nothing; a real browser (browser.build_browser) enables it.
         xss_points = [XssPoint(url=p.url, param=p.param, value=p.value) for p in points]
         for xp in xss_points:
+
             def detect_xss(xp: XssPoint = xp) -> list[Finding]:
                 worker = XssAgent()
                 self.audit.record(
@@ -335,12 +354,10 @@ class Coordinator:
                     param=xp.param,
                 )
                 found = worker.run_point(ctx, xp)
-                self.audit.record(
-                    "worker_done", url=xp.url, param=xp.param, findings=len(found)
-                )
+                self.audit.record("worker_done", url=xp.url, param=xp.param, findings=len(found))
                 return found
 
-            findings.extend(run_with_consensus(detect_xss, self.consensus))
+            findings.extend(guarded(detect_xss, "xss", xp.url, xp.param))
 
         if hasattr(self.browser, "close"):
             self.browser.close()
@@ -363,6 +380,7 @@ class Coordinator:
             xss_points=len(xss_points),
             consensus_runs=self.consensus.runs,
             findings=len(findings),
+            errors=len(errors),
         )
         return RunResult(
             target=target,
@@ -373,4 +391,5 @@ class Coordinator:
             injection_points_tested=len(points),
             idor_probes_tested=len(probes),
             xss_points_tested=len(xss_points),
+            errors=errors,
         )

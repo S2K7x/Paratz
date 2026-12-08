@@ -8,7 +8,11 @@ whole suite runs offline and deterministically).
 - ``UrllibHttpClient`` talks to a real target over HTTP(S) using the standard
   library only. It tags its traffic with a header (an XBOW idea) so a target's
   operators can tell Paratz apart from a real attacker, and it honours the rate
-  limit from the rules of engagement.
+  limit from the rules of engagement. It never follows a redirect unless the
+  scope check it was given authorizes the new location (with no check, it
+  follows none): a target must not be able to bounce Paratz out of scope.
+  Network failures are raised as ``TransportError`` so callers can handle them
+  without a crash.
 - ``InProcessHttpClient`` dispatches to a Python callable instead of a socket.
   It is what the test fixture uses.
 """
@@ -16,6 +20,7 @@ whole suite runs offline and deterministically).
 from __future__ import annotations
 
 import abc
+import http.client
 import time
 import urllib.error
 import urllib.parse
@@ -25,6 +30,28 @@ from dataclasses import dataclass, field
 
 # Header used to tag Paratz traffic so defenders can identify it.
 TRAFFIC_TAG_HEADER = "X-Paratz-Scan"
+
+# Returns True when a URL is inside the authorized scope.
+ScopeCheck = Callable[[str], bool]
+
+
+class TransportError(Exception):
+    """The request could not be completed (refused, unreachable, timeout, ...)."""
+
+
+class _ScopedRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect only when the new location is authorized."""
+
+    def __init__(self, scope_check: ScopeCheck | None):
+        super().__init__()
+        self.scope_check = scope_check
+        self.refused: list[str] = []
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if self.scope_check is None or not self.scope_check(newurl):
+            self.refused.append(newurl)
+            return None  # urllib then surfaces the 3xx as an HTTPError
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 @dataclass
@@ -77,8 +104,15 @@ class UrllibHttpClient(HttpClient):
 
     name = "urllib"
 
-    def __init__(self, max_requests_per_second: float = 2.0, timeout: float = 15.0):
+    def __init__(
+        self,
+        max_requests_per_second: float = 2.0,
+        timeout: float = 15.0,
+        scope_check: ScopeCheck | None = None,
+    ):
         self.timeout = timeout
+        self._redirects = _ScopedRedirectHandler(scope_check)
+        self._opener = urllib.request.build_opener(self._redirects)
         self._min_interval = 1.0 / max_requests_per_second if max_requests_per_second > 0 else 0.0
         self._last_request = 0.0
 
@@ -101,9 +135,7 @@ class UrllibHttpClient(HttpClient):
             parts = urllib.parse.urlsplit(url)
             query = dict(urllib.parse.parse_qsl(parts.query, keep_blank_values=True))
             query.update(params)
-            url = urllib.parse.urlunsplit(
-                parts._replace(query=urllib.parse.urlencode(query))
-            )
+            url = urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(query)))
         self._throttle()
         # The traffic tag stays fixed so defenders can always identify Paratz;
         # caller headers (e.g. a session cookie for an authenticated account)
@@ -114,13 +146,18 @@ class UrllibHttpClient(HttpClient):
         merged[TRAFFIC_TAG_HEADER] = "1"
         req = urllib.request.Request(url, method=method, headers=merged)
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with self._opener.open(req, timeout=self.timeout) as resp:
                 body = resp.read().decode("utf-8", errors="replace")
                 headers = {k: v for k, v in resp.headers.items()}
-                return HttpResponse(resp.status, body, headers, url)
+                return HttpResponse(resp.status, body, headers, resp.geturl())
         except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
+            # Includes a 3xx whose redirect was refused as out of scope.
+            with exc:
+                body = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
             return HttpResponse(exc.code, body, dict(exc.headers or {}), url)
+        except (urllib.error.URLError, http.client.HTTPException, OSError) as exc:
+            reason = getattr(exc, "reason", None) or exc
+            raise TransportError(f"{method} {url}: {type(exc).__name__}: {reason}") from exc
 
 
 # An in-process app: (method, path, query, headers) -> (status, body). Headers

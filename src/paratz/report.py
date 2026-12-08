@@ -38,6 +38,20 @@ def to_markdown(result: RunResult) -> str:
         f"IDOR probes tested: {result.idor_probes_tested}",
         f"XSS points tested: {result.xss_points_tested}",
         "",
+    ]
+    if result.errors:
+        lines += [
+            "## Errors (scan incomplete)",
+            "",
+            (
+                "These injection points could not be tested, so the absence of a "
+                "finding there proves nothing:"
+            ),
+            "",
+            *[f"- {e}" for e in result.errors],
+            "",
+        ]
+    lines += [
         "## Proven findings",
         "",
     ]
