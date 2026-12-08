@@ -10,6 +10,15 @@ Next up (Phase 6, v0.4): full guardrails — command checker, impact levels, kil
 switch, and rate-limiting policy.
 
 ### Added
+- "Live run" screen in `paratz serve` (`#/live`): the scan in progress, built
+  only from its audit log — coverage per class (points tested out of planned),
+  the short-lived workers and their outcome, what is proven, still being
+  checked (consensus), or dropped. A **Stop scan** button stops the scan after
+  the worker in progress; nothing new is sent, the report is still written,
+  and the run is recorded as `stopped` (its untested points listed, never
+  counted as tested). The coordinator now logs a `stage` event with the number
+  of points each class will test, and the dashboard shows the scan being run
+  as `running`. Launching from New scan opens this screen.
 - "New scan" screen in `paratz serve`: enter a target, see the rules of
   engagement it will run under and whether the target is in scope (checked
   live), optionally lower the impact level, name the output folder, confirm

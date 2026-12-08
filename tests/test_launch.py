@@ -17,6 +17,7 @@ from unittest import mock
 
 from fixtures.vulnerable_app import make_app
 
+from paratz.coordinator import RunResult
 from paratz.http import InProcessHttpClient
 from paratz.roe import TEMPLATE as ROE_TEMPLATE
 from paratz.web.launch import LaunchError, ScanManager, preview, suggest_name
@@ -154,6 +155,35 @@ class TestScanManager(_Base):
         self.assertEqual(status["state"], "failed")
         self.assertIn("stopped by test", status["error"])
 
+    def test_stop(self):
+        write_roe(self.project)
+        m = self.manager()
+        with self.assertRaises(LaunchError) as ctx:
+            m.stop()
+        self.assertEqual(ctx.exception.status, 409)
+
+        started = threading.Event()
+
+        def until_stopped(target, roe, out_dir, provider, browser, http=None, stop=None):
+            out_dir.mkdir(parents=True)
+            (out_dir / "audit.jsonl").write_text(
+                json.dumps({"ts": 1, "event": "run_start", "target": target}) + "\n"
+            )
+            started.set()
+            stop.wait(10)
+            return RunResult(target, True, "ok", errors=["stopped"], stopped=True)
+
+        with mock.patch("paratz.scanning.run_scan", side_effect=until_stopped):
+            self.start(m, name="s")
+            started.wait(10)
+            self.assertEqual(m.running_dir(), (self.runs / "s").resolve())
+            self.assertEqual(m.status()["live"]["target"], TARGET)
+            job = m.stop()
+            self.assertTrue(job.stopping)
+            m.wait(10)
+        self.assertEqual(m.status()["state"], "stopped")
+        self.assertIsNone(m.running_dir())
+
 
 class TestLaunchHttp(_Base):
     def serve(self, read_only=False):
@@ -212,6 +242,40 @@ class TestLaunchHttp(_Base):
         self.assertEqual(active["proven"], 1)
         _, runs = self.request(port, "GET", "/api/runs")
         self.assertEqual(runs["runs"][0]["id"], active["run_id"])
+
+    def test_stop_over_http_and_running_status(self):
+        write_roe(self.project)
+        port, handler = self.serve()
+        token = self.request(port, "GET", "/api/meta")[1]["token"]
+
+        def stop_post(tok):
+            h = {"Content-Type": "application/json", "X-Paratz-Token": tok}
+            return self.request(port, "POST", "/api/scans/active/stop", "{}", h)
+
+        self.assertEqual(stop_post("")[0], 403)
+        self.assertEqual(stop_post(token)[0], 409)  # nothing running
+
+        started = threading.Event()
+
+        def until_stopped(target, roe, out_dir, provider, browser, http=None, stop=None):
+            out_dir.mkdir(parents=True)
+            (out_dir / "audit.jsonl").write_text(
+                json.dumps({"ts": 1, "event": "run_start", "target": target}) + "\n"
+            )
+            started.set()
+            stop.wait(10)
+            return RunResult(target, True, "ok", errors=["stopped"], stopped=True)
+
+        with mock.patch("paratz.scanning.run_scan", side_effect=until_stopped):
+            self.assertEqual(self.post(port, token)[0], 202)
+            started.wait(10)
+            _, runs = self.request(port, "GET", "/api/runs")
+            self.assertEqual(runs["runs"][0]["status"], "running")
+            status, job = stop_post(token)
+            self.assertEqual(status, 202, job)
+            self.assertTrue(job["stopping"])
+            handler.manager.wait(10)
+        self.assertEqual(self.request(port, "GET", "/api/scans/active")[1]["state"], "stopped")
 
     def test_preview_endpoint(self):
         write_roe(self.project)

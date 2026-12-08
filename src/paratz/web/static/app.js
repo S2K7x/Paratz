@@ -41,7 +41,7 @@ function duration(sec) {
   return m ? `${m}m${String(s).padStart(2, "0")}s` : `${s}s`;
 }
 function statusPill(status) {
-  const known = ["complete", "incomplete", "refused", "interrupted"];
+  const known = ["complete", "incomplete", "stopped", "refused", "interrupted", "running"];
   return el("span", { cls: `pill ${known.includes(status) ? status : ""}`, text: status || "unknown" });
 }
 function sevBadge(sev) {
@@ -68,6 +68,8 @@ function route() {
     showRun(m[1]);
   } else if (location.hash === "#/new") {
     showNewScan();
+  } else if (location.hash === "#/live") {
+    showLive();
   } else {
     show("dash", "DASHBOARD");
     if (onbData) renderOnboarding(onbData);
@@ -181,6 +183,12 @@ async function showRun(id) {
   } else if (run.status === "incomplete") {
     warn.hidden = false;
     warn.textContent = `INCOMPLETE — ${run.errors} point(s) could not be tested (e.g. target unreachable). The absence of findings on those points proves nothing; see report.md in the output dir.`;
+  } else if (run.status === "stopped") {
+    warn.hidden = false;
+    warn.textContent = `STOPPED — the scan was stopped before the end. What it proved is real; the points it did not reach were not tested (see report.md).`;
+  } else if (run.status === "running") {
+    warn.hidden = false;
+    warn.textContent = "RUNNING — this scan is still in progress. Follow it on the Live run screen.";
   } else if (run.status === "interrupted") {
     warn.hidden = false;
     warn.textContent = "INTERRUPTED — this scan started but never recorded an end (still running, or it crashed).";
@@ -566,6 +574,7 @@ async function launch(event) {
       acknowledged: $("scan-ack").checked,
     });
     renderJob(job);
+    location.hash = "#/live";
     pollJob();
   } catch (err) {
     $("launch-status").classList.add("err");
@@ -595,8 +604,7 @@ function renderJob(j) {
   if (!j || j.state === "idle") { box.hidden = true; updateLaunch(); return; }
   box.hidden = false;
   const running = j.state === "running";
-  const status = running ? "running" : j.state === "failed" ? "failed"
-    : !j.authorized ? "refused" : j.errors ? "incomplete" : "complete";
+  const status = jobStatus(j);
   $("job-title").textContent = running ? "Scan running" : j.state === "failed" ? "Scan failed" : "Scan finished";
   $("job-pill").replaceChildren(el("span", { cls: `pill ${status}`, text: status }));
   const elapsed = ((j.ended || Date.now() / 1000) - j.started);
@@ -613,7 +621,11 @@ function renderJob(j) {
   $("job-events").replaceChildren(...(j.recent || []).map(describeEvent));
   const actions = $("job-actions");
   actions.replaceChildren();
-  if (!running) {
+  if (running) {
+    const watch = el("a", { cls: "btn sm", text: "Watch live →" });
+    watch.href = "#/live";
+    actions.append(watch);
+  } else {
     if (j.run_id) {
       const open = el("a", { cls: "btn sm", text: "Open results →" });
       open.href = `#/run/${j.run_id}`;
@@ -630,10 +642,20 @@ function renderJob(j) {
   updateLaunch();
 }
 
+function jobStatus(j) {
+  if (j.state === "running") return "running";
+  if (j.state === "failed") return "failed";
+  if (j.state === "stopped") return "stopped";
+  if (!j.authorized) return "refused";
+  return j.errors ? "incomplete" : "complete";
+}
+
 async function pollJob() {
   clearTimeout(jobTimer);
   try {
-    renderJob(await api("/api/scans/active"));
+    const j = await api("/api/scans/active");
+    renderLive(j);
+    renderJob(j);
   } catch (_) { /* keep the last state; retry below */ }
   if (job && job.state === "running") {
     jobTimer = setTimeout(pollJob, 1500);
@@ -664,14 +686,188 @@ function showNewScan() {
   $("scan-target").focus();
 }
 
+// ---- live run -------------------------------------------------------------
+// Everything shown here comes from the scan's audit log (see web/live.py).
+const STAGE_LABEL = { sqli: "SQLi", idor: "IDOR", xss: "XSS" };
+
+function shortUrl(u) {
+  try { const x = new URL(u); return `${x.pathname}${x.search}`; } catch (_) { return u || ""; }
+}
+function pointText(v) {
+  // The point's URL without the tested parameter, shown as "/path?param=".
+  let path = shortUrl(v.url);
+  try { path = new URL(v.url).pathname; } catch (_) { /* keep the raw value */ }
+  let s = v.param ? `${path}?${v.param}=` : path;
+  if (v.attacker) s += ` · ${v.attacker} → ${v.victim}`;
+  return s;
+}
+function workerRow(dotCls, id, stage, text, result, resultCls) {
+  return el("div", { cls: "worker" }, [
+    el("span", { cls: dotCls }),
+    el("span", { cls: "id", text: id }),
+    el("span", { cls: "k", text: STAGE_LABEL[stage] || stage || "—" }),
+    el("span", { cls: "obj", text }),
+    el("span", { cls: `res ${resultCls || ""}`, text: result }),
+  ]);
+}
+
+function renderCoverage(live, running) {
+  const majority = Math.floor(live.consensus_runs / 2) + 1;
+  $("cov-tag").textContent = live.consensus_runs > 1
+    ? `PROVEN WHEN ${majority} OF ${live.consensus_runs} RUNS AGREE`
+    : "EVERY POINT · ONE RUN EACH";
+  $("live-cov").replaceChildren(...live.stages.map((s) => {
+    const planned = s.planned;
+    const filled = planned ? Math.round((s.tested / planned) * 10) : 0;
+    const seg = el("div", { cls: "seg" }, Array.from({ length: 10 }, (_, i) => el("i", { cls: i < filled ? "f" : "" })));
+    let pc;
+    if (planned === null) pc = running ? "waiting" : "not run";
+    else if (planned === 0) pc = s.name === "idor" ? "needs 2 accounts" : "nothing to test";
+    else pc = `${s.tested}/${planned}`;
+    if (s.skipped && s.skipped === s.tested && planned) pc = "skipped";
+    const row = el("div", { cls: `cov ${planned ? "" : "idle"}` }, [
+      el("span", { cls: "name", text: s.label }), seg, el("span", { cls: "pc", text: pc }),
+    ]);
+    row.title = planned
+      ? `${s.tested} of ${planned} point(s) tested${s.skipped ? `, ${s.skipped} skipped (impact level off)` : ""}${s.errors ? `, ${s.errors} unreachable` : ""}`
+      : "";
+    return row;
+  }));
+}
+
+function renderWorkers(live, running) {
+  const box = $("live-workers");
+  if (!live.workers.length) {
+    box.replaceChildren(el("p", { cls: "muted-note", text: running
+      ? "No worker yet: mapping the target."
+      : "No point to test. Paratz tests the query parameters of the target URL: add some (e.g. /search?q=test)." }));
+    return;
+  }
+  const rows = live.workers.map((w) => {
+    let result = "testing…", cls = "";
+    if (w.state === "done") { result = w.findings ? "✓ proven" : w.confirmed ? "✓ confirmed" : "not confirmed"; cls = w.findings || w.confirmed ? "g" : ""; }
+    else if (w.state === "skipped") result = "skipped · impact off";
+    else if (w.state === "error") { result = "unreachable"; cls = "bad"; }
+    return workerRow(w.state === "running" ? "live" : "idle-dot", `#w${w.n}`, w.stage, pointText(w), result, cls);
+  });
+  if (live.workers_total > live.workers.length) {
+    rows.push(el("p", { cls: "muted-note", text: `… ${live.workers_total - live.workers.length} earlier worker(s) in the audit log.` }));
+  }
+  box.replaceChildren(...rows);
+}
+
+function renderVerdicts(live, running) {
+  $("proven-title").textContent = `Proven · ${live.proven_total}`;
+  const rows = [
+    ...live.proven.map((v) => workerRow("dot high", "", v.stage, pointText(v), `${v.confirmed}/${v.runs}`, "g")),
+    ...live.checking.map((v) => workerRow("live", "", v.stage, pointText(v), `checking ${v.confirmed}/${v.runs}`)),
+  ];
+  if (!rows.length) {
+    rows.push(el("p", { cls: "muted-note", text: running
+      ? "Nothing proven yet."
+      : "Nothing proven. On a complete scan, that is a real result." }));
+  }
+  $("live-proven").replaceChildren(...rows);
+
+  $("dropped-title").textContent = `Dropped · ${live.dropped_total}`;
+  const lines = live.dropped.map((v) => `${(STAGE_LABEL[v.stage] || "?").padEnd(5)} ${pointText(v)} — ${v.reason}`);
+  if (live.dropped_total > live.dropped.length) lines.push(`… ${live.dropped_total - live.dropped.length} more in the audit log`);
+  if (live.merged) lines.push(`(${live.merged} duplicate finding(s) merged into one)`);
+  $("live-dropped").textContent = lines.join("\n");
+  $("dropped-details").hidden = !lines.length;
+}
+
+function renderLive(j) {
+  const idle = !j || j.state === "idle" || !j.live;
+  $("live-empty").hidden = !idle;
+  $("live-body").hidden = idle;
+  $("live-stop").hidden = true;
+  $("live-status").textContent = "";
+  $("live-status").classList.remove("err");
+  if (idle) {
+    $("live-name").textContent = "";
+    $("live-pill").replaceChildren();
+    $("live-line").textContent = meta.launch.enabled ? "" : `Launching is off: ${meta.launch.reason || "read-only viewer"}.`;
+    $("live-note").textContent = "";
+    $("live-eyebrow").textContent = "04 — Live run";
+    return;
+  }
+  const live = j.live;
+  const running = j.state === "running";
+  $("live-eyebrow").textContent = running ? "04 — In progress" : "04 — Finished";
+  $("live-name").textContent = j.name;
+  const status = running && j.stopping ? "stopping" : jobStatus(j);
+  $("live-pill").replaceChildren(el("span", { cls: `pill ${status === "stopping" ? "stopped" : status}`, text: status }));
+
+  const stop = $("live-stop");
+  stop.hidden = !running || !meta.launch.enabled;
+  stop.disabled = Boolean(j.stopping);
+
+  const elapsed = (j.ended || Date.now() / 1000) - j.started;
+  const parts = [j.target];
+  if (live.map) parts.push(`map ✓ ${live.map.in_scope} endpoint${live.map.in_scope === 1 ? "" : "s"}`);
+  parts.push(`impact ${j.impact_level}`);
+  if (live.consensus_runs > 1) parts.push(`consensus ${live.consensus_runs}`);
+  parts.push(`${live.workers_total} worker${live.workers_total === 1 ? "" : "s"}`);
+  parts.push(duration(elapsed));
+  $("live-line").textContent = parts.join(" · ");
+
+  const st = $("live-status");
+  if (running && j.stopping) st.textContent = "Stopping after the current worker… nothing new is sent.";
+  else if (j.state === "failed") { st.classList.add("err"); st.textContent = `The scan failed: ${j.error}`; }
+  else if (j.state === "stopped") st.textContent = "Stopped by you. What was proven is real; the points not reached are listed as not tested in report.md.";
+  else if (status === "incomplete") st.textContent = `${j.errors} point(s) could not be tested (e.g. target unreachable): no finding there proves nothing.`;
+  else if (live.refused) { st.classList.add("err"); st.textContent = `Refused: ${live.refused}. Nothing was sent.`; }
+
+  renderCoverage(live, running);
+  renderWorkers(live, running);
+  renderVerdicts(live, running);
+
+  const actions = $("live-actions");
+  actions.replaceChildren();
+  if (!running) {
+    if (j.run_id) {
+      const open = el("a", { cls: "btn sm", text: "Open results →" });
+      open.href = `#/run/${j.run_id}`;
+      actions.append(open);
+    }
+    const again = el("a", { cls: "btn ghost sm", text: "New scan" });
+    again.href = "#/new";
+    actions.append(again);
+  }
+  $("live-note").textContent = `AUDIT → ${j.out_dir}${j.out_dir.includes("\\") ? "\\" : "/"}audit.jsonl (APPEND-ONLY)`;
+}
+
+async function stopScan() {
+  const btn = $("live-stop");
+  btn.disabled = true;
+  try {
+    await postJson("/api/scans/active/stop", {});
+    $("live-status").textContent = "Stopping after the current worker… nothing new is sent.";
+  } catch (err) {
+    $("live-status").classList.add("err");
+    $("live-status").textContent = `Could not stop: ${err.message}`;
+    btn.disabled = false;
+  }
+  pollJob();
+}
+
+function showLive() {
+  show("live", "LIVE RUN");
+  pollJob();
+}
+
 // ---- boot -----------------------------------------------------------------
 document.addEventListener("DOMContentLoaded", async () => {
   $("refresh").addEventListener("click", loadRuns);
   $("back").addEventListener("click", () => { location.hash = "#/"; });
   for (const b of document.querySelectorAll(".nav button[data-screen]")) {
-    b.addEventListener("click", () => { location.hash = b.dataset.screen === "new" ? "#/new" : "#/"; });
+    b.addEventListener("click", () => {
+      location.hash = { new: "#/new", live: "#/live" }[b.dataset.screen] || "#/";
+    });
   }
   initNewScan();
+  $("live-stop").addEventListener("click", stopScan);
   window.addEventListener("hashchange", route);
   try {
     meta = await api("/api/meta");

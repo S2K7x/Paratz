@@ -8,7 +8,7 @@ adds these limits on top:
   here, so authorization stays a deliberate act in a file;
 - the target is checked against the RoE scope *before* anything starts;
 - the impact level can only be lowered from the RoE's level, never raised;
-- one scan at a time; each launch writes into a new folder under the runs
+- one scan at a time, which the UI can stop (between two workers); each launch writes into a new folder under the runs
   directory (an existing folder is never reused or overwritten);
 - the HTTP layer (``server.py``) only accepts a launch from this machine, with
   a per-server secret token, a JSON body, and a matching ``Origin``.
@@ -28,6 +28,7 @@ from .. import onboarding
 from ..browser import build_browser
 from ..llm import build_provider
 from ..roe import ImpactLevel, RulesOfEngagement
+from .live import live_summary
 from .runs import _audit_events, runs_in_directory
 
 IMPACT_ORDER = [ImpactLevel.OFF, ImpactLevel.MODERATE, ImpactLevel.DEEP]
@@ -113,13 +114,14 @@ class ScanJob:
     out_dir: str
     impact_level: str
     started: float
-    state: str = "running"  # running | done | failed
+    state: str = "running"  # running | done | stopped | failed
     ended: float | None = None
     error: str | None = None
     proven: int = 0
     errors: int = 0
     authorized: bool = True
     run_id: str | None = None
+    stopping: bool = False
     recent: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
@@ -135,6 +137,7 @@ class ScanManager:
         self._lock = threading.Lock()
         self._job: ScanJob | None = None
         self._thread: threading.Thread | None = None
+        self._stop = threading.Event()
         # Test seams: build the HttpClient (inside the scan thread) and the
         # BrowserProbe instead of the real ones.
         self.http_factory = None
@@ -212,16 +215,17 @@ class ScanManager:
                 started=time.time(),
             )
             self._job = job
+            self._stop = threading.Event()
             self._thread = threading.Thread(
                 target=self._run,
-                args=(job, roe, out_dir, provider, use_browser),
+                args=(job, roe, out_dir, provider, use_browser, self._stop),
                 name=f"paratz-scan-{job.name}",
                 daemon=True,
             )
             self._thread.start()
         return job
 
-    def _run(self, job: ScanJob, roe, out_dir: Path, provider, use_browser: bool) -> None:
+    def _run(self, job: ScanJob, roe, out_dir: Path, provider, use_browser: bool, stop) -> None:
         from ..scanning import run_scan
 
         try:
@@ -235,11 +239,12 @@ class ScanManager:
                 provider,
                 browser,
                 http=self.http_factory() if self.http_factory else None,
+                stop=stop,
             )
             job.authorized = result.authorized
             job.proven = sum(1 for f in result.findings if f.is_reportable)
             job.errors = len(result.errors)
-            job.state = "done"
+            job.state = "stopped" if result.stopped else "done"
         except Exception as exc:  # noqa: BLE001 (report any failure to the UI)
             job.state = "failed"
             job.error = f"{type(exc).__name__}: {exc}"
@@ -247,6 +252,21 @@ class ScanManager:
             job.ended = time.time()
             runs = runs_in_directory(out_dir) if out_dir.exists() else []
             job.run_id = runs[-1].id if runs else None
+
+    def running_dir(self) -> Path | None:
+        """Output folder of the scan in progress, if any."""
+        job = self._job
+        return Path(job.out_dir).resolve() if job and job.state == "running" else None
+
+    def stop(self) -> ScanJob:
+        """Ask the running scan to stop after the worker in progress."""
+        with self._lock:
+            job = self._job
+            if job is None or job.state != "running":
+                raise LaunchError(409, "no scan is running")
+            job.stopping = True
+            self._stop.set()
+        return job
 
     # ---- status ---------------------------------------------------------
     def status(self) -> dict[str, Any]:
@@ -264,6 +284,7 @@ class ScanManager:
             }
             for e in events[-RECENT_EVENTS:]
         ]
+        data["live"] = live_summary(events)
         return data
 
     def wait(self, timeout: float | None = None) -> None:

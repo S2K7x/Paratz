@@ -24,7 +24,7 @@
         <button type="button" class="on" data-screen="dash" aria-current="page"><span class="no">01</span> Dashboard</button>
         <button type="button" data-screen="new"><span class="no">02</span> New scan</button>
         <button type="button" disabled title="Coming in a later version"><span class="no">03</span> Threat model <span class="soon">SOON</span></button>
-        <button type="button" disabled title="Coming in a later version"><span class="no">04</span> Live run <span class="soon">SOON</span></button>
+        <button type="button" data-screen="live"><span class="no">04</span> Live run</button>
         <button type="button" id="open-guide" title="What Paratz does, and how to get started"><span class="no">?</span> Guide</button>
       </nav>
       <div class="foot">AGPL-3.0<br><span id="version">PARATZ</span><br><span id="mode">LOCAL</span><br>NO CLOUD · NO TELEMETRY</div>
@@ -149,8 +149,54 @@ paratz scan --target URL --roe paratz.roe.json --out-dir paratz-out/my-scan</pre
           <div class="kv" id="job-kv"></div>
           <ol class="events" id="job-events"></ol>
           <div class="row" id="job-actions"></div>
-          <p class="note">Detailed live coverage arrives with the Live run screen. Closing this page does not stop the scan; stopping <span class="mono">paratz serve</span> does.</p>
+          <p class="note">Closing this page does not stop the scan. Stop it from the Live run screen.</p>
         </div>
+      </section>
+
+      <!-- 04 · LIVE RUN -->
+      <section class="screen" id="live" hidden>
+        <div class="eyebrow" id="live-eyebrow">04 — In progress</div>
+        <div class="row spread live-head">
+          <h1>Live run <span class="mono" id="live-name"></span></h1>
+          <div class="row">
+            <span id="live-pill"></span>
+            <button type="button" class="btn danger sm" id="live-stop" hidden>■ Stop scan</button>
+          </div>
+        </div>
+        <p class="live-line" id="live-line"></p>
+        <p class="status-line" id="live-status" role="status"></p>
+
+        <div id="live-empty" hidden>
+          <div class="block">
+            <h2>No scan running</h2>
+            <p class="muted-note">Scans launched from this page appear here while they run: coverage per class, the short-lived workers, and what was proven or dropped.</p>
+            <div class="row"><a class="btn sm" href="#/new">New scan <span aria-hidden="true">→</span></a></div>
+          </div>
+        </div>
+
+        <div id="live-body" hidden>
+          <div class="block xc">
+            <h2>Coverage <span class="tag" id="cov-tag"></span></h2>
+            <div id="live-cov"></div>
+          </div>
+          <div class="block">
+            <h2>Workers <span class="tag">SHORT-LIVED · ONE OBJECTIVE · RETIRED AFTER</span></h2>
+            <div id="live-workers"></div>
+          </div>
+          <div class="twocol">
+            <div class="block">
+              <h2 class="g" id="proven-title">Proven · 0</h2>
+              <div id="live-proven"></div>
+            </div>
+            <div class="block">
+              <h2 class="faint" id="dropped-title">Dropped · 0</h2>
+              <p class="muted-note">Points that failed validation. Logged, not hidden.</p>
+              <details id="dropped-details" hidden><summary>Show dropped</summary><pre id="live-dropped"></pre></details>
+            </div>
+          </div>
+          <div class="row" id="live-actions"></div>
+        </div>
+        <p class="note" id="live-note"></p>
       </section>
 
       <!-- RUN DETAIL -->
@@ -194,6 +240,7 @@ paratz scan --target URL --roe paratz.roe.json --out-dir paratz-out/my-scan</pre
       <ul class="legend">
         <li><span class="pill complete">complete</span> every point was tested — 0 findings is a real result.</li>
         <li><span class="pill incomplete">incomplete</span> some points could not be tested; absence of findings there proves nothing.</li>
+        <li><span class="pill stopped">stopped</span> you stopped it; what it proved is real, the rest was not tested.</li>
         <li><span class="pill refused">refused</span> the target was outside your rules of engagement; nothing was sent.</li>
       </ul>
     </div>

@@ -45,6 +45,11 @@ stays a deliberate edit of that file), checks the target against the scope as
 you type, lets you lower — never raise — the impact level, and writes each scan
 into a new folder under the runs directory. Only one scan runs at a time.
 
+Once launched, the **Live run** screen (`#/live`) follows the scan from its
+audit log: coverage per class, the workers, and what was proven or dropped.
+**Stop scan** ends it after the worker in progress; the report is still
+written and the scan is marked `stopped`.
+
 Launching is only possible from this machine: the UI must listen on 127.0.0.1
 (the default), and each launch carries a per-server token. Start the UI with
 `paratz serve --read-only` to turn launching off entirely.

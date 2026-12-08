@@ -17,6 +17,7 @@ prove -> fix -> retest loop.
 from __future__ import annotations
 
 import json
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit
@@ -53,6 +54,9 @@ class RunResult:
     # Points that could not be tested (network failure, ...). A run with errors
     # is incomplete: "no findings" does not mean "not vulnerable".
     errors: list[str] = field(default_factory=list)
+    # Stopped on request (UI "Stop" button): the points not reached are listed
+    # in ``errors`` too, so a stopped run is never mistaken for a complete one.
+    stopped: bool = False
 
     @property
     def highest_severity(self) -> str:
@@ -183,8 +187,12 @@ class Coordinator:
         sandbox: Sandbox | None = None,
         http: HttpClient | None = None,
         browser: BrowserProbe | None = None,
+        stop: threading.Event | None = None,
     ):
         self.roe = roe
+        # Set from another thread to stop the scan between two workers (the
+        # request in flight finishes; nothing new is sent after it).
+        self.stop = stop
         self.audit = AuditLog(audit_path)
         self.provider = provider or StubProvider()
         self.sandbox = sandbox or NoopSandbox()
@@ -251,6 +259,7 @@ class Coordinator:
             target=target,
             authorized_by=self.roe.authorized_by,
             impact_level=self.roe.impact_level.value,
+            consensus_runs=self.consensus.runs,
             models=self._model_routing(),
         )
         decision = self.roe.scope.authorize(target)
@@ -271,8 +280,20 @@ class Coordinator:
 
         findings: list[Finding] = []
         errors: list[str] = []
+        not_tested = {"count": 0, "announced": 0}
+
+        def stopped() -> bool:
+            if self.stop is None or not self.stop.is_set():
+                return False
+            if not not_tested["announced"]:
+                not_tested["announced"] = 1
+                self.audit.record("run_stopped", target=target, reason="stopped by the user")
+            return True
 
         def guarded(detect, stage: str, url: str, param: str) -> list[Finding]:
+            if stopped():
+                not_tested["count"] += 1
+                return []
             # One unreachable point must not abort the run or lose the report:
             # record the network failure and move on to the next point.
             try:
@@ -283,6 +304,7 @@ class Coordinator:
                 return []
 
         points = injection_points(target)
+        self.audit.record("stage", name="sqli", planned=len(points))
         for point in points:
             # Spawn a fresh worker per injection point (and per consensus run):
             # ephemeral, single objective, no state carried from the previous
@@ -315,7 +337,7 @@ class Coordinator:
         # nothing. The model names candidate parameters; real ids and the oracle
         # still do the proving.
         extra_params: list[str] = []
-        if len(self.roe.accounts) >= 2:
+        if len(self.roe.accounts) >= 2 and not stopped():
             known = [p.param for p in injection_points(target)]
             extra_params = self._suggest_idor_params(target, known)
             if extra_params:
@@ -326,6 +348,7 @@ class Coordinator:
                     model_added=len(extra_params),
                 )
         probes = idor_probes(target, self.roe.accounts, extra_params=extra_params)
+        self.audit.record("stage", name="idor", planned=len(probes))
         for probe in probes:
 
             def detect_idor(probe: IdorProbe = probe) -> list[Finding]:
@@ -356,6 +379,7 @@ class Coordinator:
         # in-browser execution. With the default no-op browser this stage runs
         # but proves nothing; a real browser (browser.build_browser) enables it.
         xss_points = [XssPoint(url=p.url, param=p.param, value=p.value) for p in points]
+        self.audit.record("stage", name="xss", planned=len(xss_points))
         for xp in xss_points:
 
             def detect_xss(xp: XssPoint = xp) -> list[Finding]:
@@ -376,6 +400,12 @@ class Coordinator:
         if hasattr(self.browser, "close"):
             self.browser.close()
 
+        was_stopped = bool(not_tested["announced"])
+        if was_stopped:
+            errors.append(
+                f"scan stopped by the user: {not_tested['count']} point(s) were not tested"
+            )
+
         # De-duplicate: one underlying flaw, reported once. The clearest case is
         # a horizontal IDOR found once per attacker/victim direction; both share
         # a direction-independent signature and collapse into a single finding
@@ -395,6 +425,8 @@ class Coordinator:
             consensus_runs=self.consensus.runs,
             findings=len(findings),
             errors=len(errors),
+            stopped=was_stopped,
+            not_tested=not_tested["count"],
         )
         return RunResult(
             target=target,
@@ -406,4 +438,5 @@ class Coordinator:
             idor_probes_tested=len(probes),
             xss_points_tested=len(xss_points),
             errors=errors,
+            stopped=was_stopped,
         )

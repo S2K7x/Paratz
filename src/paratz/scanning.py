@@ -8,6 +8,7 @@ the CLI would run, with the same files in the same output directory.
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 
 from .browser import BrowserProbe
@@ -26,11 +27,20 @@ def run_scan(
     provider: LLMProvider | None,
     browser: BrowserProbe | None,
     http: HttpClient | None = None,
+    stop: threading.Event | None = None,
 ) -> RunResult:
-    """Scan ``target`` and write audit.jsonl, report.md and findings.sarif."""
+    """Scan ``target`` and write audit.jsonl, report.md and findings.sarif.
+
+    Setting ``stop`` ends the scan early; the outputs are still written.
+    """
     out_dir.mkdir(parents=True, exist_ok=True)
     coordinator = Coordinator(
-        roe=roe, audit_path=out_dir / "audit.jsonl", provider=provider, browser=browser, http=http
+        roe=roe,
+        audit_path=out_dir / "audit.jsonl",
+        provider=provider,
+        browser=browser,
+        http=http,
+        stop=stop,
     )
     result = coordinator.scan(target)
     (out_dir / "report.md").write_text(to_markdown(result), encoding="utf-8")

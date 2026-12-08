@@ -211,7 +211,9 @@ def tips(
                         )
                     )
 
-    finished = [r for r in runs if getattr(r, "status", "") in ("complete", "incomplete")]
+    finished = [
+        r for r in runs if getattr(r, "status", "") in ("complete", "incomplete", "stopped")
+    ]
     if any(getattr(r, "status", "") == "refused" for r in runs):
         out.append(
             Tip(

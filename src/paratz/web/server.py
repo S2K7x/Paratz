@@ -67,6 +67,9 @@ SECURITY_HEADERS = {
 OLLAMA_CACHE_SECONDS = 30.0
 MAX_BODY_BYTES = 16 * 1024
 TOKEN_HEADER = "X-Paratz-Token"
+# The only write actions: launch a scan, and stop the running one. Both carry
+# the same guards (local client, token, Origin, JSON).
+WRITE_PATHS = ("/api/scans", "/api/scans/active/stop")
 
 LOOPBACK_NAMES = {"127.0.0.1", "localhost", "::1"}
 WILDCARD_BINDS = {"", "0.0.0.0", "::"}
@@ -210,7 +213,7 @@ class ParatzHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/runs":
-            runs = discover_runs(self.runs_root)
+            runs = self._runs()
             self._json(
                 HTTPStatus.OK,
                 {"summary": dashboard_summary(runs), "runs": [r.to_dict() for r in runs]},
@@ -219,7 +222,7 @@ class ParatzHandler(BaseHTTPRequestHandler):
 
         match = RUN_ID.match(path)
         if match:
-            for run in discover_runs(self.runs_root):
+            for run in self._runs():
                 if run.id == match.group(1):
                     self._json(HTTPStatus.OK, run.to_dict(with_findings=True))
                     return
@@ -227,6 +230,16 @@ class ParatzHandler(BaseHTTPRequestHandler):
             return
 
         self._error(HTTPStatus.NOT_FOUND, "not found")
+
+    def _runs(self):
+        """discover_runs, with the scan this server is running shown as running."""
+        runs = discover_runs(self.runs_root)
+        out_dir = self.manager.running_dir() if self.manager else None
+        if out_dir is not None:
+            for run in runs:
+                if run.status == "interrupted" and Path(run.directory).resolve() == out_dir:
+                    run.status = "running"
+        return runs
 
     def do_HEAD(self) -> None:
         self.do_GET()
@@ -267,7 +280,8 @@ class ParatzHandler(BaseHTTPRequestHandler):
         if not self._host_ok():
             self._error(HTTPStatus.MISDIRECTED_REQUEST, "unexpected Host header")
             return
-        if urlsplit(self.path).path != "/api/scans":
+        path = urlsplit(self.path).path
+        if path not in WRITE_PATHS:
             self._read_only()
             return
         if not self.launch_enabled:
@@ -292,7 +306,7 @@ class ParatzHandler(BaseHTTPRequestHandler):
             self._error(HTTPStatus.BAD_REQUEST, "the body must be a JSON object")
             return
         try:
-            job = self.manager.start(body)
+            job = self.manager.start(body) if path == "/api/scans" else self.manager.stop()
         except LaunchError as exc:
             self._error(HTTPStatus(exc.status), exc.message)
             return

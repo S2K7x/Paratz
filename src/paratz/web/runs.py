@@ -47,7 +47,7 @@ class RunSummary:
     id: str
     directory: str
     target: str
-    status: str  # complete | incomplete | refused | interrupted
+    status: str  # complete | incomplete | stopped | refused | interrupted | running
     started: float | None
     ended: float | None
     authorized_by: str = ""
@@ -72,6 +72,10 @@ class RunSummary:
         if not with_findings:
             data.pop("findings")
         return data
+
+
+# Statuses whose findings.sarif describes the run (stopped runs keep what they proved).
+FINISHED = ("complete", "incomplete", "stopped")
 
 
 def _read_bounded(path: Path, limit: int) -> str | None:
@@ -188,12 +192,17 @@ def runs_in_directory(directory: Path) -> list[RunSummary]:
             current.ended = ts
             current.proven = _count(event.get("findings"))
             current.errors = _count(event.get("errors"))
-            current.points_tested = (
+            current.points_tested = max(
+                0,
                 _count(event.get("injection_points"))
                 + _count(event.get("idor_probes"))
                 + _count(event.get("xss_points"))
+                - _count(event.get("not_tested")),  # stopped before reaching them
             )
-            current.status = "incomplete" if current.errors else "complete"
+            if event.get("stopped"):
+                current.status = "stopped"
+            else:
+                current.status = "incomplete" if current.errors else "complete"
             current = None
 
     if runs:
@@ -201,7 +210,7 @@ def runs_in_directory(directory: Path) -> list[RunSummary]:
         latest.is_latest_in_directory = True
         # findings.sarif is rewritten by every scan, so it only describes the
         # latest run of this directory.
-        if latest.status in ("complete", "incomplete"):
+        if latest.status in FINISHED:
             latest.findings = _findings_from_sarif(directory / SARIF_FILE)
     return runs
 
@@ -224,7 +233,7 @@ def discover_runs(root: Path) -> list[RunSummary]:
 
 def dashboard_summary(runs: list[RunSummary]) -> dict[str, Any]:
     """The dashboard's headline numbers, computed only from real runs."""
-    finished = [r for r in runs if r.status in ("complete", "incomplete")]
+    finished = [r for r in runs if r.status in FINISHED]
     return {
         "scans": len(runs),
         "proven": sum(r.proven for r in finished),
