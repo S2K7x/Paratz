@@ -6,101 +6,110 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+Next up (Phase 6, v0.4): full guardrails — command checker, impact levels, kill
+switch, and rate-limiting policy.
+
+## [0.3.0] - 2026-12-08
+
+Milestone v0.3 (see `docs/DEVELOPMENT-PLAN.md`): IDOR with A/B accounts, reflected
+XSS proven by a headless browser, multi-agent consensus, and cross-source
+de-duplication. An optional per-task model "head" (ADR-0007) landed alongside and
+powers the model-guided detection steps; Paratz still runs fully offline on the
+deterministic stub, and every finding is still proven before it is reported.
+
 ### Added
-- v0.4 (in progress) — **multi-agent consensus and de-duplication** (new
-  `src/paratz/consensus.py`). Consensus (an XBOW idea): each detection can run
-  several times and a finding is kept only on a quorum (strict majority by
-  default), set per run with `consensus_runs` in the rules of engagement
-  (default `1` = a no-op fast path, behaviour unchanged). Paratz's validators are
-  deterministic, so this guards against *flaky targets* (caching, load
-  balancers, timing) and yields a principled `confidence = agreements / runs`.
-  De-duplication merges findings that share a *signature* into one, combining
-  evidence, keeping the highest severity, and recording `occurrences`; the
-  clearest case is a horizontal IDOR found once per attacker/victim direction,
-  which now collapses into a single endpoint finding carrying both directions'
-  evidence. Neither mechanism can turn an unproven candidate into a finding —
-  both only ever filter or merge findings a validator already proved. The
-  coordinator wraps each detection stage (SQLi, IDOR, XSS) in
-  `run_with_consensus` (a fresh ephemeral worker per run) and de-dups before
-  building the `RunResult`; `Finding` gains `signature` and `occurrences`, the
-  Markdown report and SARIF export surface both, and consensus/dedup are audited.
-- v0.4 (in progress) — **reflected XSS, proven by a headless browser** (CWE-79).
-  A new `XssAgent` and `XssValidator` prove XSS by **execution, not reflection**:
-  a `BrowserProbe` loads the page with a payload that calls a unique marker and
-  reports whether it fired. Implementations: `PlaywrightBrowserProbe` (real
-  headless Chromium, optional `[browser]` extra) for live scans;
-  `InProcessBrowserProbe`, a deterministic offline stand-in that parses HTML to
-  decide whether a browser *would* run the marker, so the suite proves the logic
-  with no browser; and `NoopBrowserProbe`, the safe default (XSS runs but proves
-  nothing until a real browser is supplied, enabled via `build_browser` / the
-  CLI, disabled with `scan --no-browser`). A model-guided step (cited brief in
-  `knowledge/xss.py` from OWASP WSTG / PortSwigger / HackTricks /
-  PayloadsAllTheThings) chooses which injection contexts to try; **Paratz builds
-  every payload from a fixed template that only calls the marker**, so no model
-  output becomes script and nothing destructive runs. Verified both offline
-  (in-process probe vs a vulnerable/escaped/attribute fixture) and against a
-  **real headless Chromium** (an opt-in integration test). Coordinator spawns one
-  ephemeral XSS worker per injection point; `RunResult.xss_points_tested` added.
-- v0.4 (in progress) — **model-guided IDOR reference-parameter step, grounded in
-  methodology**. The coordinator's IDOR stage now asks the routed model (idor
-  role) which request parameters look like direct object references, using a
-  cited brief in `src/paratz/knowledge/idor.py` (OWASP WSTG-ATHZ-04 / API BOLA,
-  PortSwigger, HackTricks, PayloadsAllTheThings). This lets Paratz recover a
-  reference the URL did not carry (e.g. `id` on a bare `/profile`) and prove the
-  IDOR. **Safety:** the model only names parameters (sanitized to safe
-  identifiers, capped); Paratz still probes with the **real object ids the
-  authorized accounts own**, sends only read-only GETs, and the deterministic
-  cross-account oracle proves every finding — so the model cannot forge a victim
-  id, invent a finding, or turn a safe endpoint into a false positive (all
-  covered by tests). The model is only consulted when two or more accounts make
-  IDOR runnable; offline (empty stub) behaviour is unchanged.
-- v0.4 (in progress) — **model-guided SQLi payload step, grounded in
-  methodology**. The `SqliAgent` now asks the routed model (sqli role) which
-  injection *context shapes* to try, using a curated best-practice brief in
-  `src/paratz/knowledge/sqli.py` distilled from OWASP WSTG, PortSwigger,
-  HackTricks and PayloadsAllTheThings (see
+- **Multi-agent consensus and de-duplication** (new `src/paratz/consensus.py`).
+  Consensus (an XBOW idea): each detection can run several times and a finding is
+  kept only on a quorum (strict majority by default), set per run with
+  `consensus_runs` in the rules of engagement (default `1` = a no-op fast path,
+  behaviour unchanged). Paratz's validators are deterministic, so this guards
+  against *flaky targets* (caching, load balancers, timing) and yields a
+  principled `confidence = agreements / runs`. De-duplication merges findings that
+  share a *signature* into one, combining evidence, keeping the highest severity,
+  and recording `occurrences`; the clearest case is a horizontal IDOR found once
+  per attacker/victim direction, which now collapses into a single endpoint
+  finding carrying both directions' evidence. Neither mechanism can turn an
+  unproven candidate into a finding — both only ever filter or merge findings a
+  validator already proved. The coordinator wraps each detection stage (SQLi,
+  IDOR, XSS) in `run_with_consensus` (a fresh ephemeral worker per run) and
+  de-dups before building the `RunResult`; `Finding` gains `signature` and
+  `occurrences`, the Markdown report and SARIF export surface both, and
+  consensus/dedup are audited.
+- **Reflected XSS, proven by a headless browser** (CWE-79). A new `XssAgent` and
+  `XssValidator` prove XSS by **execution, not reflection**: a `BrowserProbe`
+  loads the page with a payload that calls a unique marker and reports whether it
+  fired. Implementations: `PlaywrightBrowserProbe` (real headless Chromium,
+  optional `[browser]` extra) for live scans; `InProcessBrowserProbe`, a
+  deterministic offline stand-in that parses HTML to decide whether a browser
+  *would* run the marker, so the suite proves the logic with no browser; and
+  `NoopBrowserProbe`, the safe default (XSS runs but proves nothing until a real
+  browser is supplied, enabled via `build_browser` / the CLI, disabled with
+  `scan --no-browser`). A model-guided step (cited brief in `knowledge/xss.py`
+  from OWASP WSTG / PortSwigger / HackTricks / PayloadsAllTheThings) chooses which
+  injection contexts to try; **Paratz builds every payload from a fixed template
+  that only calls the marker**, so no model output becomes script and nothing
+  destructive runs. Verified both offline (in-process probe vs a
+  vulnerable/escaped/attribute fixture) and against a **real headless Chromium**
+  (an opt-in integration test). Coordinator spawns one ephemeral XSS worker per
+  injection point; `RunResult.xss_points_tested` added.
+- **IDOR with A/B accounts, proven deterministically** (CWE-639). A deterministic
+  **cross-account differential validator** proves the flaw only when an attacker
+  account reads a victim account's object byte-for-byte while each account's own
+  object differs (the per-owner guard keeps public/static pages from being
+  flagged), and requires the behaviour to reproduce. Added an ephemeral
+  `IdorAgent`, an `Account` model in the rules of engagement (with the `init-roe`
+  template documenting it), per-request auth headers on the `HttpClient` (the
+  Paratz traffic tag can never be dropped), and coordinator wiring that spawns one
+  worker per attacker/victim/object combination when two or more authorized
+  accounts are provided. Verified offline against a new in-process account-based
+  fixture.
+- **Model-guided IDOR reference-parameter step, grounded in methodology.** The
+  coordinator's IDOR stage can ask the routed model (idor role) which request
+  parameters look like direct object references, using a cited brief in
+  `src/paratz/knowledge/idor.py` (OWASP WSTG-ATHZ-04 / API BOLA, PortSwigger,
+  HackTricks, PayloadsAllTheThings). This lets Paratz recover a reference the URL
+  did not carry (e.g. `id` on a bare `/profile`) and prove the IDOR. **Safety:**
+  the model only names parameters (sanitized to safe identifiers, capped); Paratz
+  still probes with the **real object ids the authorized accounts own**, sends
+  only read-only GETs, and the deterministic cross-account oracle proves every
+  finding — so the model cannot forge a victim id, invent a finding, or turn a
+  safe endpoint into a false positive (all covered by tests). The model is only
+  consulted when two or more accounts make IDOR runnable; offline (empty stub)
+  behaviour is unchanged.
+- **Model-guided SQLi payload step, grounded in methodology.** The `SqliAgent` can
+  ask the routed model (sqli role) which injection *context shapes* to try, using
+  a curated best-practice brief in `src/paratz/knowledge/sqli.py` distilled from
+  OWASP WSTG, PortSwigger, HackTricks and PayloadsAllTheThings (see
   [docs/methodology-sources.md](docs/methodology-sources.md)). **Safety by
   construction:** the model only picks a (boundary, terminator) shape from a
   whitelist; Paratz builds the probe, always as the non-destructive `1=1`/`1=2`
   boolean differential, so no model output — however adversarial — can introduce
   destructive SQL (verified by a test that feeds a `DROP TABLE` boundary and
-  confirms it is dropped). The deterministic oracle still does all proving, so
-  the model cannot create a false positive. Defaults always run first, so offline
-  behaviour is unchanged. New offline tests cover shape parsing, the whitelist,
-  the cap, proving via a model-only comment-style context, and the safe-endpoint
-  guarantee.
-- v0.4 (in progress) — **first live model call**: the `MapperAgent` now calls
-  `ctx.ask(...)` with the recon role to ask the routed model for extra likely
-  paths, proving the routing end to end. The model only *suggests*: every
-  suggested path is sanitized (full URLs reduced to a path, junk/prose dropped,
-  count capped) and run through the deny-by-default scope check in code, so a
-  wrong, confused, or adversarial reply can never pull the mapper off-target. A
-  provider error degrades to the deterministic default list. Offline (empty stub
-  reply) behaviour is unchanged. Covered by new offline tests.
-- v0.4 (in progress) — **per-task model routing** (ADR-0007). Each task role
-  (coordinator, `worker:<class>`, code) can run on its own model: a strong hosted
-  model such as Claude as the "head" (coordinator), cheaper local models as the
-  workers. A `RoutingProvider` resolves exact role → family → default; a
-  LiteLLM-backed provider (lazy-imported, optional `[llm]` extra) reaches any
-  model. Configure with a `paratz.models.json` file (`paratz init-models`,
-  `scan --models`) or `PARATZ_*` env vars; `paratz models` shows the routing.
-  **API keys are read from the environment, never stored in the config.** With
-  nothing configured Paratz still runs fully offline on the deterministic stub —
-  powering up with a hosted model is strictly optional. The chosen routing is
-  recorded in the audit log. Also recorded a proposed MCP control surface
-  (ADR-0008, not yet built).
-- v0.3 (in progress) — IDOR slice: a deterministic **cross-account differential
-  validator** for insecure direct object references (CWE-639). It proves the
-  flaw only when an attacker account reads a victim account's object
-  byte-for-byte while each account's own object differs (the per-owner guard
-  keeps public/static pages from being flagged), and requires the behaviour to
-  reproduce. Added an ephemeral `IdorAgent`, an `Account` model in the rules of
-  engagement (with the `init-roe` template documenting it), per-request auth
-  headers on the `HttpClient` (the Paratz traffic tag can never be dropped), and
-  coordinator wiring that spawns one worker per attacker/victim/object
-  combination when two or more authorized accounts are provided. Verified
-  offline against a new in-process account-based fixture. XSS (headless
-  browser), multi-agent consensus, and dedup remain for the rest of v0.3.
+  confirms it is dropped). The deterministic oracle still does all proving, so the
+  model cannot create a false positive. Defaults always run first, so offline
+  behaviour is unchanged.
+- **First live model call**: the `MapperAgent` can call `ctx.ask(...)` with the
+  recon role to ask the routed model for extra likely paths, proving the routing
+  end to end. The model only *suggests*: every suggested path is sanitized (full
+  URLs reduced to a path, junk/prose dropped, count capped) and run through the
+  deny-by-default scope check in code, so a wrong, confused, or adversarial reply
+  can never pull the mapper off-target. A provider error degrades to the
+  deterministic default list. Offline (empty stub reply) behaviour is unchanged.
+- **Per-task model routing** (ADR-0007). Each task role (coordinator,
+  `worker:<class>`, code) can run on its own model: a strong hosted model such as
+  Claude as the "head" (coordinator), cheaper local models as the workers. A
+  `RoutingProvider` resolves exact role → family → default; a LiteLLM-backed
+  provider (lazy-imported, optional `[llm]` extra) reaches any model. Configure
+  with a `paratz.models.json` file (`paratz init-models`, `scan --models`) or
+  `PARATZ_*` env vars; `paratz models` shows the routing. **API keys are read from
+  the environment, never stored in the config.** With nothing configured Paratz
+  still runs fully offline on the deterministic stub — powering up with a hosted
+  model is strictly optional. The chosen routing is recorded in the audit log.
+  Also recorded a proposed MCP control surface (ADR-0008, not yet built).
+
+## [0.2.0]
+
+### Added
 - v0.2 exploitation path: a real coordinator that spawns one ephemeral worker
   per injection point, an `HttpClient` abstraction (live `urllib` client that
   tags and rate-limits its traffic, plus an in-process client for offline
@@ -110,7 +119,9 @@ All notable changes to this project are documented here. The format follows
   at all. Verified offline against an in-process vulnerable fixture, and the
   mapper now maps conventional paths from the host root.
 
-### Added (v0.1)
+## [0.1.0]
+
+### Added
 - v0.1 skeleton: CLI (`version`, `init-roe`, `scan`), rules-of-engagement
   loader, deny-by-default scope authorization, findings model with a
   prove-before-report rule, SARIF 2.1.0 export, Markdown report, append-only

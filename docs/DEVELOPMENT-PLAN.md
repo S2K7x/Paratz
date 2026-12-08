@@ -12,7 +12,7 @@ Phase 2  Validation (PoC, go/no-go)[next]
 Phase 3  Scoping (PRD, MVP)        [done]  -> docs/PRD.md
 Phase 4  Design (arch, ADRs, threat model) [done] -> docs/
 Phase 5  Project setup (repo, CI, governance) [done]
-Phase 6  Iterative build -> MVP (v0.x) [in progress: v0.3]
+Phase 6  Iterative build -> MVP (v0.x) [in progress: v0.4]
 Phase 7  Tests & benchmark bench
 Phase 8  Alpha -> Beta -> RC
 Phase 9  Launch 1.0
@@ -62,22 +62,32 @@ Small increments, each runnable. Order:
 |---|---|---|
 | **v0.1** [done] | CLI + RoE + deny-by-default scope + findings model + SARIF + audit + coordinator + mapper; safe stubs (offline) | Strix, PentAGI, XBOW idea, Shannon rule |
 | **v0.2** [done] | Real coordinator + ephemeral workers; SQLi end to end with a deterministic boolean-differential validator; HTTP client (tagged, rate-limited); report. Tested offline against an in-process vulnerable fixture | XBOW (idea), Shannon |
-| **v0.3** [in progress] | IDOR (A/B accounts) **[done]** + XSS (headless browser); consensus; dedup | RunSybil, BugBunny, XBOW |
-| v0.4 | Full guardrails: command checker, impact levels, kill switch, rate limiting | XBOW, Aikido, Cantina |
+| **v0.3** [done] | IDOR (A/B accounts) + XSS (headless browser); consensus; dedup | RunSybil, BugBunny, XBOW |
+| **v0.4** [next] | Full guardrails: command checker, impact levels, kill switch, rate limiting | XBOW, Aikido, Cantina |
 | v0.5 | White-box: source analysis + reconciliation with live | Shannon |
 | v0.6 | GitHub Action, severity gate; fix re-test by replaying the PoC | Shannon, Strix, Cantina |
 | v0.7 | Advanced auth (TOTP/OTP/SSO), memory, editable threat model | RunSybil, PentAGI, Cantina |
 
 Every version is scored on the bench (Phase 7); never regress.
 
-**v0.3 progress.** The IDOR half is done: a deterministic cross-account
-differential validator (CWE-639), an ephemeral `IdorAgent`, an `Account` model
-in the RoE, per-request auth headers on the `HttpClient`, and coordinator wiring
-that probes attacker/victim object pairs when two or more accounts are
-authorized — all verified offline against a new in-process account fixture. The
-remaining v0.3 slices are: XSS via a headless browser (offline-tested through an
-in-process reflecting fixture + an execution-context validator), multi-agent
-consensus, and cross-source dedup.
+**v0.3 shipped (0.3.0).** All four slices landed and are proven offline and
+deterministically: (1) IDOR with A/B accounts — a cross-account differential
+validator (CWE-639), an ephemeral `IdorAgent`, an `Account` model in the RoE,
+per-request auth headers on the `HttpClient`, and coordinator wiring that probes
+attacker/victim object pairs when two or more accounts are authorized; (2)
+reflected XSS proven by **execution** in a headless browser (CWE-79) with an
+in-process `BrowserProbe` stand-in so the suite needs no browser, plus an opt-in
+real-Chromium integration test; (3) multi-agent **consensus** (quorum over
+repeated runs, `confidence = agreements / runs`); and (4) cross-source
+**de-duplication** by finding signature. An optional per-task model head
+(ADR-0007) and model-guided detection steps for recon/SQLi/IDOR/XSS landed
+alongside — each one can only *suggest*, with deterministic validators still
+doing all the proving, so the model can never create a false positive. Offline
+stub behaviour is unchanged.
+
+**v0.4 next.** Full guardrails: a command checker, explicit impact levels, a kill
+switch, and a rate-limiting policy — hardening the safety envelope before the
+engine grows further.
 
 ## Phase 7 — Tests & benchmark bench (continuous from v0.2)
 Unit/integration tests; engine bench (vulnerable lab + 104 XBOW challenges, then
@@ -111,5 +121,9 @@ Major versions with migration guides and a deprecation policy.
 Announce end of support, final release, archive the repo, point to alternatives.
 
 ## Next concrete action
-**Phase 2**: stand up the lab and run Strix, Shannon, PentAGI side by side, then
-confirm D4–D7.
+**Phase 6, v0.4**: full guardrails — a command checker (deny destructive/noisy
+actions by default), explicit impact levels with a gate, a kill switch, and an
+enforced rate-limiting policy — all tested offline and deterministically.
+
+In parallel, **Phase 2** still stands: stand up the lab and run Strix, Shannon,
+PentAGI side by side, then confirm D4–D7.
