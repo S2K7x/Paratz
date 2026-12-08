@@ -57,6 +57,7 @@ def live_summary(events: list[dict[str, Any]]) -> dict[str, Any]:
         "stopped": False,
         "refused": None,
         "merged": 0,
+        "plan_approved": False,
     }
     stages: dict[str, dict[str, Any]] = {
         name: {
@@ -147,6 +148,8 @@ def live_summary(events: list[dict[str, Any]]) -> dict[str, Any]:
             w = running_worker()
             if w is not None:
                 w["confirmed"] = e.get("confirmed") is True
+        elif kind == "plan_approved":
+            out["plan_approved"] = True
         elif kind == "dedup":
             out["merged"] = max(0, _int(e.get("raw")) - _int(e.get("deduped")))
         elif kind == "run_stopped":

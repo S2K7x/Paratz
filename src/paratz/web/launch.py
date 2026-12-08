@@ -7,6 +7,7 @@ adds these limits on top:
 - the RoE is read from the project's ``paratz.roe.json`` and is never edited
   here, so authorization stays a deliberate act in a file;
 - the target is checked against the RoE scope *before* anything starts;
+- the user reviews the test plan (``plan.py``) and only approved tests run;
 - the impact level can only be lowered from the RoE's level, never raised;
 - one scan at a time, which the UI can stop (between two workers); each launch writes into a new folder under the runs
   directory (an existing folder is never reused or overwritten);
@@ -27,6 +28,7 @@ from urllib.parse import urlsplit
 from .. import onboarding
 from ..browser import build_browser
 from ..llm import build_provider
+from ..plan import build_plan, selectable_ids
 from ..roe import ImpactLevel, RulesOfEngagement
 from .live import live_summary
 from .runs import _audit_events, runs_in_directory
@@ -34,6 +36,7 @@ from .runs import _audit_events, runs_in_directory
 IMPACT_ORDER = [ImpactLevel.OFF, ImpactLevel.MODERATE, ImpactLevel.DEEP]
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 MAX_TARGET_LEN = 2048
+MAX_PLAN_IDS = 500
 RECENT_EVENTS = 6
 
 
@@ -98,6 +101,40 @@ def preview(project: Path, target: str | None) -> dict[str, Any]:
             decision = roe.scope.authorize(target)
             out["target"] = {"allowed": decision.allowed, "reason": decision.reason}
         out["suggested_name"] = suggest_name(target)
+    return out
+
+
+def plan_for(
+    project: Path, target: str | None, impact_level: str | None, browser: bool
+) -> dict[str, Any]:
+    """The test plan a launch with these settings would run, for review."""
+    roe, state, message = load_roe(project)
+    out: dict[str, Any] = {"ready": False, "message": "", "items": [], "target": target}
+    if roe is None:
+        out["message"] = f"rules of engagement are not ready ({state}): {message}"
+        return out
+    if not target:
+        out["message"] = "enter a target on the New scan screen first"
+        return out
+    target = target.strip()[:MAX_TARGET_LEN]
+    decision = roe.scope.authorize(target)
+    if not decision.allowed:
+        out["message"] = f"refused: {decision.reason}"
+        return out
+    try:
+        roe = ScanManager._impact(roe, impact_level)
+    except LaunchError as exc:
+        out["message"] = exc.message
+        return out
+    items = build_plan(target, roe, browser and _browser_available())
+    out.update(
+        ready=True,
+        target=target,
+        items=[t.to_dict() for t in items],
+        impact_level=roe.impact_level.value,
+        max_requests_per_second=roe.max_requests_per_second,
+        consensus_runs=roe.consensus_runs,
+    )
     return out
 
 
@@ -173,6 +210,26 @@ class ScanManager:
             )
         return replace(roe, impact_level=level)
 
+    @staticmethod
+    def _approved(target: str, roe: RulesOfEngagement, browser: bool, plan: Any):
+        """The approved test ids, checked against the plan these settings give.
+
+        No ``plan`` in the request means every test (API clients, as the CLI).
+        """
+        if plan is None:
+            return None
+        if not isinstance(plan, list) or len(plan) > MAX_PLAN_IDS:
+            raise LaunchError(400, "plan must be a list of test ids")
+        allowed = set(selectable_ids(build_plan(target, roe, browser and _browser_available())))
+        chosen = set()
+        for tid in plan:
+            if not isinstance(tid, str) or tid not in allowed:
+                raise LaunchError(400, f"unknown or unavailable test in the plan: {tid!r}")
+            chosen.add(tid)
+        if allowed and not chosen:
+            raise LaunchError(400, "select at least one test in the plan")
+        return chosen
+
     # ---- launch ---------------------------------------------------------
     def start(self, body: dict[str, Any]) -> ScanJob:
         target = body.get("target")
@@ -196,6 +253,7 @@ class ScanManager:
         if not isinstance(name, str):
             raise LaunchError(400, "the scan name must be text")
         use_browser = body.get("browser", True) is not False
+        approved = self._approved(target, roe, use_browser, body.get("plan"))
 
         models_file = self.project / onboarding.MODELS_FILE
         try:
@@ -218,14 +276,16 @@ class ScanManager:
             self._stop = threading.Event()
             self._thread = threading.Thread(
                 target=self._run,
-                args=(job, roe, out_dir, provider, use_browser, self._stop),
+                args=(job, roe, out_dir, provider, use_browser, self._stop, approved),
                 name=f"paratz-scan-{job.name}",
                 daemon=True,
             )
             self._thread.start()
         return job
 
-    def _run(self, job: ScanJob, roe, out_dir: Path, provider, use_browser: bool, stop) -> None:
+    def _run(
+        self, job: ScanJob, roe, out_dir: Path, provider, use_browser: bool, stop, approved=None
+    ) -> None:
         from ..scanning import run_scan
 
         try:
@@ -240,6 +300,7 @@ class ScanManager:
                 browser,
                 http=self.http_factory() if self.http_factory else None,
                 stop=stop,
+                approved=approved,
             )
             job.authorized = result.authorized
             job.proven = sum(1 for f in result.findings if f.is_reportable)

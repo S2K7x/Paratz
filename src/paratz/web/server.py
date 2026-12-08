@@ -40,7 +40,7 @@ from urllib.parse import parse_qs, urlsplit
 from .. import __version__, onboarding
 from ..hostinfo import HostProfile, OllamaStatus, detect_host, probe_ollama
 from ..llm.sizing import recommend
-from .launch import LaunchError, ScanManager, preview
+from .launch import LaunchError, ScanManager, plan_for, preview
 from .runs import dashboard_summary, discover_runs
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -202,6 +202,19 @@ class ParatzHandler(BaseHTTPRequestHandler):
             query = parse_qs(urlsplit(self.path).query)
             target = (query.get("target") or [""])[0]
             self._json(HTTPStatus.OK, preview(self.project_root, target or None))
+            return
+
+        if path == "/api/scan/plan":
+            query = parse_qs(urlsplit(self.path).query)
+            self._json(
+                HTTPStatus.OK,
+                plan_for(
+                    self.project_root,
+                    (query.get("target") or [""])[0] or None,
+                    (query.get("impact") or [""])[0] or None,
+                    (query.get("browser") or ["1"])[0] != "0",
+                ),
+            )
             return
 
         if path == "/api/scans/active":

@@ -306,3 +306,34 @@ summary:hover { color: var(--ink); }
   .cov .pc { width: 64px; }
 }
 @media (prefers-reduced-motion: reduce) { .live { animation: none; } }
+
+/* ---- threat model (cream consent surface) ------------------------------ */
+#plan.screen { background: var(--cream); margin: -30px -34px -40px; padding: 34px 40px 42px; color: var(--on-cream); min-height: 100%; }
+#plan h1 { color: var(--on-cream); }
+#plan .eyebrow { color: #4b463d; } #plan .eyebrow::after { background: rgba(0,0,0,.12); }
+#plan .lede, #plan .muted-note { color: #4b463d; }
+#plan .block { border-color: rgba(0,0,0,.14); }
+#plan .block > h2 { color: var(--on-cream); } #plan .block > h2 .tag { color: #4b463d; }
+#plan .xc::before, #plan .xc::after { border-color: rgba(0,0,0,.25); }
+#plan .btn { background: var(--on-cream); color: var(--cream); }
+#plan .btn:hover { background: #000; }
+#plan .btn.ghost { background: transparent; color: var(--on-cream); border-color: rgba(0,0,0,.3); }
+#plan .btn.ghost:hover { background: rgba(0,0,0,.05); border-color: var(--on-cream); }
+#plan .status-line { color: #4b463d; }
+#plan .status-line.err { color: #a3352c; }
+#plan pre { background: rgba(0,0,0,.06); border-color: rgba(0,0,0,.14); color: var(--on-cream); }
+.check { display: flex; gap: 13px; padding: 14px 0; border-bottom: 1px solid rgba(0,0,0,.12); cursor: pointer; }
+.check:last-child { border: none; }
+.check input { margin-top: 3px; accent-color: #14120e; width: 15px; height: 15px; flex: none; }
+.check b { font-family: var(--disp); font-weight: 600; font-size: 15px; color: var(--on-cream); }
+.check b .mono { font-family: var(--mono); font-size: 13px; color: var(--on-cream); letter-spacing: 0; }
+.check .why { color: #4b463d; font-size: 13.5px; margin-top: 3px; line-height: 1.5; }
+.check .imp { color: #7a7467; font-family: var(--mono); font-size: 10.5px; letter-spacing: .06em; margin-top: 5px; line-height: 1.6; }
+.check .imp .off { color: #a3352c; }
+.check.unavailable { cursor: default; opacity: .62; }
+.plan-foot { font-family: var(--mono); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: #4b463d; }
+.plan-tools { display: flex; gap: 16px; margin: -4px 0 6px; }
+#plan .link { color: #4b463d; } #plan .link:hover { color: var(--on-cream); }
+@media (max-width: 760px) {
+  #plan.screen { margin: -22px -16px -30px; padding: 26px 18px 32px; }
+}

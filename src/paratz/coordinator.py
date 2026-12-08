@@ -78,6 +78,15 @@ def _url_without(target: str, param: str) -> str:
     return parts._replace(query=urlencode(others), fragment="").geturl()
 
 
+def test_id(
+    vuln_class: str, param: str, attacker: str | None = None, victim: str | None = None
+) -> str:
+    """Stable id of one test, as the reviewed plan (``plan.py``) names it."""
+    if attacker is not None:
+        return f"{vuln_class}:{param}:{attacker}>{victim}"
+    return f"{vuln_class}:{param}"
+
+
 def injection_points(target: str) -> list[InjectionPoint]:
     """Candidate injection points derived from the target URL's query string.
 
@@ -188,11 +197,15 @@ class Coordinator:
         http: HttpClient | None = None,
         browser: BrowserProbe | None = None,
         stop: threading.Event | None = None,
+        approved: set[str] | None = None,
     ):
         self.roe = roe
         # Set from another thread to stop the scan between two workers (the
         # request in flight finishes; nothing new is sent after it).
         self.stop = stop
+        # The reviewed plan: when given, only these test ids run (see plan.py);
+        # ``None`` runs every test (the CLI).
+        self.approved = approved
         self.audit = AuditLog(audit_path)
         self.provider = provider or StubProvider()
         self.sandbox = sandbox or NoopSandbox()
@@ -278,6 +291,13 @@ class Coordinator:
 
         mapped = MapperAgent().run(ctx, target)
 
+        def approved(tid: str) -> bool:
+            return self.approved is None or tid in self.approved
+
+        all_points = injection_points(target)
+        if self.approved is not None:
+            self.audit.record("plan_approved", approved=sorted(self.approved)[:200])
+
         findings: list[Finding] = []
         errors: list[str] = []
         not_tested = {"count": 0, "announced": 0}
@@ -303,7 +323,7 @@ class Coordinator:
                 errors.append(f"{stage} {url} [{param}]: {exc}")
                 return []
 
-        points = injection_points(target)
+        points = [p for p in all_points if approved(test_id("sqli", p.param))]
         self.audit.record("stage", name="sqli", planned=len(points))
         for point in points:
             # Spawn a fresh worker per injection point (and per consensus run):
@@ -337,7 +357,9 @@ class Coordinator:
         # nothing. The model names candidate parameters; real ids and the oracle
         # still do the proving.
         extra_params: list[str] = []
-        if len(self.roe.accounts) >= 2 and not stopped():
+        # With a reviewed plan, only the parameters the user saw are probed, so
+        # the model is not asked for more.
+        if len(self.roe.accounts) >= 2 and self.approved is None and not stopped():
             known = [p.param for p in injection_points(target)]
             extra_params = self._suggest_idor_params(target, known)
             if extra_params:
@@ -347,7 +369,11 @@ class Coordinator:
                     known=len(known),
                     model_added=len(extra_params),
                 )
-        probes = idor_probes(target, self.roe.accounts, extra_params=extra_params)
+        probes = [
+            p
+            for p in idor_probes(target, self.roe.accounts, extra_params=extra_params)
+            if approved(test_id("idor", p.param, p.attacker.name, p.victim.name))
+        ]
         self.audit.record("stage", name="idor", planned=len(probes))
         for probe in probes:
 
@@ -378,7 +404,11 @@ class Coordinator:
         # Reflected XSS: one ephemeral worker per injection point, proven by
         # in-browser execution. With the default no-op browser this stage runs
         # but proves nothing; a real browser (browser.build_browser) enables it.
-        xss_points = [XssPoint(url=p.url, param=p.param, value=p.value) for p in points]
+        xss_points = [
+            XssPoint(url=p.url, param=p.param, value=p.value)
+            for p in all_points
+            if approved(test_id("xss", p.param))
+        ]
         self.audit.record("stage", name="xss", planned=len(xss_points))
         for xp in xss_points:
 

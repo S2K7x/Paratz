@@ -23,7 +23,7 @@
       <nav class="nav" aria-label="Sections">
         <button type="button" class="on" data-screen="dash" aria-current="page"><span class="no">01</span> Dashboard</button>
         <button type="button" data-screen="new"><span class="no">02</span> New scan</button>
-        <button type="button" disabled title="Coming in a later version"><span class="no">03</span> Threat model <span class="soon">SOON</span></button>
+        <button type="button" data-screen="plan"><span class="no">03</span> Threat model</button>
         <button type="button" data-screen="live"><span class="no">04</span> Live run</button>
         <button type="button" id="open-guide" title="What Paratz does, and how to get started"><span class="no">?</span> Guide</button>
       </nav>
@@ -139,7 +139,7 @@ paratz scan --target URL --roe paratz.roe.json --out-dir paratz-out/my-scan</pre
           <label class="checkline consent"><input type="checkbox" id="scan-ack"> <span>I am authorized to test this target, and I have read the warning above.</span></label>
           <div class="row spread">
             <p class="status-line" id="launch-status" role="status"></p>
-            <button type="submit" class="btn" id="launch" disabled>Launch scan <span aria-hidden="true">→</span></button>
+            <button type="submit" class="btn" id="launch" disabled>Review plan <span aria-hidden="true">→</span></button>
           </div>
           <div id="launch-off" hidden></div>
         </form>
@@ -150,6 +150,41 @@ paratz scan --target URL --roe paratz.roe.json --out-dir paratz-out/my-scan</pre
           <ol class="events" id="job-events"></ol>
           <div class="row" id="job-actions"></div>
           <p class="note">Closing this page does not stop the scan. Stop it from the Live run screen.</p>
+        </div>
+      </section>
+
+      <!-- 03 · THREAT MODEL (cream consent surface) -->
+      <section class="screen" id="plan" hidden>
+        <div class="eyebrow">03 — Consent surface</div>
+        <h1>Review before anything runs.</h1>
+        <p class="lede">This is your plan, built from the target URL and your rules of engagement. Untick anything you don't want tested. Nothing is sent until you approve.</p>
+
+        <div id="plan-empty" hidden>
+          <div class="block xc">
+            <h2>Nothing to review yet</h2>
+            <p class="muted-note" id="plan-empty-msg">Start on the New scan screen: choose a target, then review its plan here.</p>
+            <div class="row"><a class="btn sm" href="#/new">New scan <span aria-hidden="true">→</span></a></div>
+          </div>
+        </div>
+
+        <div id="plan-body" hidden>
+          <p class="plan-foot" id="plan-target"></p>
+          <div class="block xc">
+            <h2>Planned tests <span class="tag" id="plan-tag"></span></h2>
+            <div class="plan-tools">
+              <button type="button" class="link" id="plan-all">Select all</button>
+              <button type="button" class="link" id="plan-none">Select none</button>
+            </div>
+            <div id="plan-items"></div>
+          </div>
+          <p class="status-line" id="plan-status" role="status"></p>
+          <div class="row spread">
+            <span class="plan-foot" id="plan-count"></span>
+            <div class="row">
+              <a class="btn ghost" href="#/new"><span aria-hidden="true">←</span> Back</a>
+              <button type="button" class="btn" id="plan-approve" disabled>Approve &amp; run <span aria-hidden="true">→</span></button>
+            </div>
+          </div>
         </div>
       </section>
 

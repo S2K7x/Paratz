@@ -10,6 +10,16 @@ Next up (Phase 6, v0.4): full guardrails — command checker, impact levels, kil
 switch, and rate-limiting policy.
 
 ### Added
+- "Threat model" screen in `paratz serve` (`#/plan`), the consent surface
+  between New scan and Live run: the plan of every test the scan would run
+  (SQL injection and reflected XSS per query parameter, IDOR per parameter and
+  account pair), each with why it applies, how it is proven and its impact;
+  tests that cannot run are shown with the reason. Untick tests, then
+  "Approve & run": only the approved tests run (`Coordinator(approved=...)`,
+  new `plan.py`), the choice is recorded in the audit log (`plan_approved`),
+  and the model is not asked for extra IDOR parameters the user did not see.
+  The launch API checks the approved ids against the plan. `paratz scan` is
+  unchanged (no plan: every test runs).
 - "Live run" screen in `paratz serve` (`#/live`): the scan in progress, built
   only from its audit log — coverage per class (points tested out of planned),
   the short-lived workers and their outcome, what is proven, still being

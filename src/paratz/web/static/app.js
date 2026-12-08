@@ -70,6 +70,8 @@ function route() {
     showNewScan();
   } else if (location.hash === "#/live") {
     showLive();
+  } else if (location.hash === "#/plan") {
+    showPlan();
   } else {
     show("dash", "DASHBOARD");
     if (onbData) renderOnboarding(onbData);
@@ -546,7 +548,7 @@ function updateLaunch() {
   status.classList.remove("err");
   if (running) status.textContent = "A scan is running — wait for it to finish.";
   else if (!nameOk) status.textContent = "Output folder: letters, digits, '.', '_' or '-' only.";
-  else if (preview && preview.target && preview.target.allowed && !$("scan-ack").checked) status.textContent = "Tick the authorization box to launch.";
+  else if (preview && preview.target && preview.target.allowed && !$("scan-ack").checked) status.textContent = "Tick the authorization box to review the plan.";
   else status.textContent = "";
 
   const off = $("launch-off");
@@ -559,28 +561,22 @@ function updateLaunch() {
   }
 }
 
-async function launch(event) {
+// The form does not launch by itself: it hands a draft to the Threat model
+// screen, where the user reviews the plan and approves it.
+let draft = null;
+
+function review(event) {
   event.preventDefault();
   if ($("launch").disabled) return;
   const impact = document.querySelector('input[name="impact"]:checked');
-  $("launch").disabled = true;
-  $("launch-status").textContent = "Starting…";
-  try {
-    job = await postJson("/api/scans", {
-      target: $("scan-target").value.trim(),
-      name: $("scan-name").value.trim(),
-      impact_level: impact ? impact.value : null,
-      browser: $("scan-browser").checked,
-      acknowledged: $("scan-ack").checked,
-    });
-    renderJob(job);
-    location.hash = "#/live";
-    pollJob();
-  } catch (err) {
-    $("launch-status").classList.add("err");
-    $("launch-status").textContent = `Not launched: ${err.message}`;
-    $("launch").disabled = false;
-  }
+  draft = {
+    target: $("scan-target").value.trim(),
+    name: $("scan-name").value.trim(),
+    impact_level: impact ? impact.value : null,
+    browser: $("scan-browser").checked,
+    acknowledged: $("scan-ack").checked,
+  };
+  location.hash = "#/plan";
 }
 
 function describeEvent(e) {
@@ -676,7 +672,7 @@ function initNewScan() {
   $("scan-name").addEventListener("input", () => { nameTouched = true; updateLaunch(); });
   $("scan-ack").addEventListener("change", updateLaunch);
   $("scan-browser").addEventListener("change", updateLaunch);
-  $("scan-form").addEventListener("submit", launch);
+  $("scan-form").addEventListener("submit", review);
 }
 
 function showNewScan() {
@@ -684,6 +680,112 @@ function showNewScan() {
   loadPreview();
   pollJob();
   $("scan-target").focus();
+}
+
+// ---- threat model (plan review) -------------------------------------------
+let planData = null;
+
+function planEmpty(message) {
+  $("plan-body").hidden = true;
+  $("plan-empty").hidden = false;
+  $("plan-empty-msg").textContent = message;
+}
+
+function planChecks() {
+  return [...document.querySelectorAll('#plan-items input[type="checkbox"]:not(:disabled)')];
+}
+
+function updatePlan() {
+  const boxes = planChecks();
+  const chosen = boxes.filter((b) => b.checked).length;
+  $("plan-count").textContent = `${chosen} of ${boxes.length} selected · ≤ ${planData.max_requests_per_second} req/s`
+    + (planData.consensus_runs > 1 ? ` · ${planData.consensus_runs} runs per test` : "");
+  const running = job && job.state === "running";
+  const ok = meta.launch.enabled && !running && (chosen > 0 || boxes.length === 0);
+  $("plan-approve").disabled = !ok;
+  const st = $("plan-status");
+  st.classList.remove("err");
+  if (!meta.launch.enabled) st.textContent = `Launching from this page is off: ${meta.launch.reason || "read-only viewer"}. Run it in a terminal: ${cliCommand()}`;
+  else if (running) st.textContent = "A scan is running — wait for it to finish (see Live run).";
+  else if (!boxes.length) st.textContent = "No test applies: Paratz tests the query parameters of the target URL (e.g. /search?q=test). Approving only maps the target.";
+  else if (!chosen) st.textContent = "Select at least one test, or go back.";
+  else st.textContent = "";
+}
+
+function renderPlan(p) {
+  planData = p;
+  $("plan-empty").hidden = true;
+  $("plan-body").hidden = false;
+  const parts = [p.target, `impact ${p.impact_level}`];
+  if (draft.name) parts.push(`→ ${draft.name}`);
+  $("plan-target").textContent = parts.join(" · ");
+  $("plan-tag").textContent = `${p.items.length} item${p.items.length === 1 ? "" : "s"} · from the target URL + your RoE`;
+  $("plan-items").replaceChildren(...p.items.map((t, i) => {
+    const input = el("input");
+    input.type = "checkbox";
+    input.id = `plan-${i}`;
+    input.disabled = !t.available || !t.id;
+    input.checked = !input.disabled;
+    if (t.id) input.dataset.id = t.id;
+    input.addEventListener("change", updatePlan);
+    const where = t.param ? pointText(t) : shortUrl(t.url);
+    const imp = el("div", { cls: "imp", text: `validator: ${t.validator} · impact: ${t.impact}` });
+    if (t.note) imp.append(el("div", { cls: t.available ? "" : "off", text: t.note }));
+    const label = el("label", { cls: `check ${input.disabled ? "unavailable" : ""}` }, [
+      input,
+      el("div", {}, [
+        el("b", {}, [document.createTextNode(`${t.label} — `), el("span", { cls: "mono", text: where })]),
+        el("div", { cls: "why", text: t.why }),
+        imp,
+      ]),
+    ]);
+    label.htmlFor = input.id;
+    return label;
+  }));
+  updatePlan();
+}
+
+async function showPlan() {
+  show("plan", "THREAT MODEL");
+  $("plan-status").textContent = "";
+  if (!draft) {
+    planEmpty("Start on the New scan screen: choose a target, then review its plan here.");
+    return;
+  }
+  const q = new URLSearchParams({ target: draft.target, impact: draft.impact_level || "", browser: draft.browser ? "1" : "0" });
+  try {
+    const p = await api(`/api/scan/plan?${q}`);
+    if (!p.ready) { planEmpty(`This plan cannot run: ${p.message}.`); return; }
+    renderPlan(p);
+  } catch (err) {
+    planEmpty(`Could not build the plan (${err.message}).`);
+    return;
+  }
+  // Refresh the running state so Approve is only offered when it can start.
+  try { job = await api("/api/scans/active"); updatePlan(); } catch (_) { /* keep */ }
+}
+
+async function approvePlan() {
+  if ($("plan-approve").disabled || !draft) return;
+  $("plan-approve").disabled = true;
+  $("plan-status").textContent = "Starting…";
+  try {
+    job = await postJson("/api/scans", { ...draft, plan: planChecks().filter((b) => b.checked).map((b) => b.dataset.id) });
+    draft = null;
+    renderJob(job);
+    location.hash = "#/live";
+    pollJob();
+  } catch (err) {
+    $("plan-status").classList.add("err");
+    $("plan-status").textContent = `Not launched: ${err.message}`;
+    $("plan-approve").disabled = false;
+  }
+}
+
+function initPlan() {
+  $("plan-approve").addEventListener("click", approvePlan);
+  $("plan-all").addEventListener("click", () => { for (const b of planChecks()) b.checked = true; updatePlan(); });
+  $("plan-none").addEventListener("click", () => { for (const b of planChecks()) b.checked = false; updatePlan(); });
 }
 
 // ---- live run -------------------------------------------------------------
@@ -722,7 +824,7 @@ function renderCoverage(live, running) {
     const seg = el("div", { cls: "seg" }, Array.from({ length: 10 }, (_, i) => el("i", { cls: i < filled ? "f" : "" })));
     let pc;
     if (planned === null) pc = running ? "waiting" : "not run";
-    else if (planned === 0) pc = s.name === "idor" ? "needs 2 accounts" : "nothing to test";
+    else if (planned === 0) pc = live.plan_approved ? "not in plan" : s.name === "idor" ? "needs 2 accounts" : "nothing to test";
     else pc = `${s.tested}/${planned}`;
     if (s.skipped && s.skipped === s.tested && planned) pc = "skipped";
     const row = el("div", { cls: `cov ${planned ? "" : "idle"}` }, [
@@ -863,11 +965,12 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("back").addEventListener("click", () => { location.hash = "#/"; });
   for (const b of document.querySelectorAll(".nav button[data-screen]")) {
     b.addEventListener("click", () => {
-      location.hash = { new: "#/new", live: "#/live" }[b.dataset.screen] || "#/";
+      location.hash = { new: "#/new", plan: "#/plan", live: "#/live" }[b.dataset.screen] || "#/";
     });
   }
   initNewScan();
   $("live-stop").addEventListener("click", stopScan);
+  initPlan();
   window.addEventListener("hashchange", route);
   try {
     meta = await api("/api/meta");

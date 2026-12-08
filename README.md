@@ -45,6 +45,12 @@ stays a deliberate edit of that file), checks the target against the scope as
 you type, lets you lower — never raise — the impact level, and writes each scan
 into a new folder under the runs directory. Only one scan runs at a time.
 
+Before anything is sent, the **Threat model** screen (`#/plan`) lists every
+test the scan would run — per query parameter and, for IDOR, per account pair —
+with why it applies and how it is proven. Untick what you don't want, then
+approve: only the approved tests run, and the choice is written to the audit
+log.
+
 Once launched, the **Live run** screen (`#/live`) follows the scan from its
 audit log: coverage per class, the workers, and what was proven or dropped.
 **Stop scan** ends it after the worker in progress; the report is still

@@ -164,7 +164,7 @@ class TestScanManager(_Base):
 
         started = threading.Event()
 
-        def until_stopped(target, roe, out_dir, provider, browser, http=None, stop=None):
+        def until_stopped(target, roe, out_dir, provider, browser, http=None, stop=None, **_):
             out_dir.mkdir(parents=True)
             (out_dir / "audit.jsonl").write_text(
                 json.dumps({"ts": 1, "event": "run_start", "target": target}) + "\n"
@@ -257,7 +257,7 @@ class TestLaunchHttp(_Base):
 
         started = threading.Event()
 
-        def until_stopped(target, roe, out_dir, provider, browser, http=None, stop=None):
+        def until_stopped(target, roe, out_dir, provider, browser, http=None, stop=None, **_):
             out_dir.mkdir(parents=True)
             (out_dir / "audit.jsonl").write_text(
                 json.dumps({"ts": 1, "event": "run_start", "target": target}) + "\n"
