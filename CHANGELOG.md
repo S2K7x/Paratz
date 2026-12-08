@@ -6,8 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-Next up (Phase 6, v0.4): full guardrails — command checker, impact levels, kill
-switch, and rate-limiting policy.
+Next up: a baseline scan of Juice Shop and crAPI, then Phase 6 v0.4 — discovery
+& sessions (crawler, request bodies as inputs, scripted login). See D9.
 
 ### Added
 - "Threat model" screen in `paratz serve` (`#/plan`), the consent surface

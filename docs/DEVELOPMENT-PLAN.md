@@ -5,10 +5,16 @@ to Paratz: an open-source, non-commercial AI pentester built by **merging** the
 best existing projects (`research/08-project-merge.md`). No calendar dates;
 we advance phase by phase. Each phase has an **exit gate**.
 
+**Positioning (D10):** open-source, local-first, evidence-driven. The niche we
+aim to be best at is **authorization and business-logic flaws in web apps and
+APIs** (IDOR/BOLA, privilege escalation, multi-role access), each one proven
+deterministically. We do not try to match commercial platforms feature for
+feature.
+
 ```
 Phase 0  Idea                      [done]
 Phase 1  Discovery / research      [done]  -> research/
-Phase 2  Validation (PoC, go/no-go)[next]
+Phase 2  Validation (PoC, go/no-go)[next: baseline first]
 Phase 3  Scoping (PRD, MVP)        [done]  -> docs/PRD.md
 Phase 4  Design (arch, ADRs, threat model) [done] -> docs/
 Phase 5  Project setup (repo, CI, governance) [done]
@@ -34,13 +40,24 @@ reusing the best of what exists."
 14 players studied; techniques, market, legal (`research/`).
 Gate: we know the landscape and what to reuse. Met.
 
-## Phase 2 — Validation [next]
-Without writing the real engine, confirm the approach holds.
-- Stand up a lab of vulnerable apps (Juice Shop, DVWA, crAPI) + XBOW benchmarks.
+## Phase 2 — Validation [next: baseline first]
+Confirm the approach holds, and measure where Paratz actually stands.
+
+**Step 1 — Paratz baseline (now, before v0.4).** Run Juice Shop and crAPI
+locally, scan them with Paratz v0.3 as it is, and record what it finds and what
+it misses (expected: most of the surface, because the mapper does not crawl and
+only query parameters are tested). Deliverable: `research/09-baseline.md` with
+the Phase 7 metrics. This baseline is what v0.4 and v0.5 must beat.
+
+**Step 2 — side-by-side comparison.**
+- Stand up a lab of vulnerable apps (Juice Shop, DVWA, crAPI, plus small
+  in-house apps with IDOR/BOLA and business-logic flaws) + XBOW benchmarks.
 - Run Strix, Shannon, PentAGI side by side; compare findings, false positives,
   token cost, runtime, code quality.
 - Try 2–3 models (one closed, one local) to see which accept offensive tasks.
 - Confirm D4–D7.
+- Use the same targets, model and limits for every tool, and publish the
+  results (Paratz vs Strix vs PentAGI) — honest numbers, including where we lose.
 - Deliverable: `research/09-hands-on-comparison.md`.
 - Gate: go/no-go + what to port decided.
 
@@ -63,10 +80,23 @@ Small increments, each runnable. Order:
 | **v0.1** [done] | CLI + RoE + deny-by-default scope + findings model + SARIF + audit + coordinator + mapper; safe stubs (offline) | Strix, PentAGI, XBOW idea, Shannon rule |
 | **v0.2** [done] | Real coordinator + ephemeral workers; SQLi end to end with a deterministic boolean-differential validator; HTTP client (tagged, rate-limited); report. Tested offline against an in-process vulnerable fixture | XBOW (idea), Shannon |
 | **v0.3** [done] | IDOR (A/B accounts) + XSS (headless browser); consensus; dedup | RunSybil, BugBunny, XBOW |
-| **v0.4** [next] | Full guardrails: command checker, impact levels, kill switch, rate limiting | XBOW, Aikido, Cantina |
-| v0.5 | White-box: source analysis + reconciliation with live | Shannon |
-| v0.6 | GitHub Action, severity gate; fix re-test by replaying the PoC | Shannon, Strix, Cantina |
-| v0.7 | Advanced auth (TOTP/OTP/SSO), memory, editable threat model | RunSybil, PentAGI, Cantina |
+| **v0.4** [next] | **Discovery & sessions**: crawler in the headless browser (links, forms, JS routes, captured XHR/fetch calls, hidden parameters, pages behind login); request bodies (form + JSON) and path segments become test inputs for SQLi/XSS/IDOR; scripted login per account (username/password) with session refresh; the threat-model plan covers the new inputs | Strix, Shannon, RunSybil |
+| v0.5 | **API engine**: OpenAPI/Swagger import; authorization matrix of N roles (anonymous, user, admin, custom) × endpoints, proven by a differential validator — horizontal BOLA/IDOR and vertical privilege escalation; mass assignment; then GraphQL (introspection, per-field/per-object authorization) | Escape, RunSybil, XBOW |
+| v0.6 | GitHub Action, severity gate; fix re-test by replaying the PoC (regression: a fixed finding is re-checked on every later scan) | Shannon, Strix, Cantina |
+| v0.7 | White-box: source analysis + reconciliation with live (e.g. a mapped `/api/users/{id}` is traced to its controller, a missing authorization check becomes a test the validator proves) | Shannon, Aikido |
+| v0.8 | Advanced auth (TOTP/OTP/SSO), memory across runs (endpoints, stack, roles, what was tested) | RunSybil, PentAGI |
+
+**Tool-execution guardrails — gated on the first shell tool, not on a version.**
+Today no agent executes a command: everything goes through the scoped
+`HttpClient` and the headless browser, and `NoopSandbox` runs nothing. The real
+sandbox therefore lands **in the same change as the first agent that runs an
+external tool** (sqlmap, nuclei, a PoC script, ...), never after it:
+ephemeral Docker container per run, CPU/RAM/time limits, network egress
+filtered to the authorized scope, no host Docker socket, source repo read-only,
+and a command checker that denies destructive or noisy commands by default.
+Required before 1.0 (PRD "Must"). The guardrails that protect HTTP testing
+already exist: deny-by-default scope, impact levels, stop/kill, rate limiting,
+audit log, plan approval.
 
 Every version is scored on the bench (Phase 7); never regress.
 
@@ -85,15 +115,34 @@ alongside — each one can only *suggest*, with deterministic validators still
 doing all the proving, so the model can never create a false positive. Offline
 stub behaviour is unchanged.
 
-**v0.4 next.** Full guardrails: a command checker, explicit impact levels, a kill
-switch, and a rate-limiting policy — hardening the safety envelope before the
-engine grows further.
+**Reprioritized after v0.3 (D9).** v0.4 was planned as "full guardrails", but
+most of it already shipped with v0.3 and the UI (impact levels, stop, rate
+limiting, scope, plan approval), and the rest (command checker, Docker sandbox)
+protects command execution that does not exist yet — so it moves to the first
+shell tool (see above). The biggest gap is elsewhere: the mapper uses a fixed
+path list plus model hints and only query parameters are tested, so on a real
+application most of the surface is never reached. Validators cannot prove what
+discovery never finds. Hence **v0.4 = discovery & sessions**, **v0.5 = API
+engine** (our niche), white-box moves to v0.7 where it is worth more once the
+surface is mapped. Attack graphs / chaining stay in v2.
+
+**v0.4 next.** Discovery & sessions, scored against the Phase 2 baseline.
 
 ## Phase 7 — Tests & benchmark bench (continuous from v0.2)
 Unit/integration tests; engine bench (vulnerable lab + 104 XBOW challenges, then
-BountyBench/CyberGym). Track: validated findings, **false-positive rate**, token
-cost, runtime. Always compare to a same-model generic-coding-agent **baseline**.
-Pentest Paratz itself.
+BountyBench/CyberGym). Always compare to a same-model generic-coding-agent
+**baseline**. Pentest Paratz itself.
+
+Metrics tracked for every release:
+
+| Metric | What it measures |
+|---|---|
+| True-positive rate | known vulnerabilities found and proven |
+| **False-positive rate** | findings reported that are not real (target: zero) |
+| Validation rate | candidate findings that reached a valid proof |
+| Coverage | endpoints / inputs / roles discovered and tested vs known |
+| Time to discovery | time until each finding |
+| Cost per finding | tokens and runtime per proven finding |
 
 ## Phase 8 — Pre-releases
 Alpha (us + trusted testers, labs only) -> public Beta (experimental) -> RC
@@ -121,9 +170,12 @@ Major versions with migration guides and a deprecation policy.
 Announce end of support, final release, archive the repo, point to alternatives.
 
 ## Next concrete action
-**Phase 6, v0.4**: full guardrails — a command checker (deny destructive/noisy
-actions by default), explicit impact levels with a gate, a kill switch, and an
-enforced rate-limiting policy — all tested offline and deterministically.
+1. **Phase 2, step 1**: baseline — scan Juice Shop and crAPI with Paratz v0.3,
+   write `research/09-baseline.md` with the Phase 7 metrics.
+2. **Phase 6, v0.4**: discovery & sessions — start with the crawler (forms and
+   captured XHR/fetch calls), then request bodies as test inputs, then scripted
+   login — each slice tested offline against in-process fixtures, then re-scored
+   on the baseline.
 
-In parallel, **Phase 2** still stands: stand up the lab and run Strix, Shannon,
-PentAGI side by side, then confirm D4–D7.
+Phase 2, step 2 (Strix, Shannon, PentAGI side by side) follows, then confirm
+D4–D7.

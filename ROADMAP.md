@@ -7,23 +7,30 @@ High-level direction. Details and gates are in `docs/DEVELOPMENT-PLAN.md`.
   (prove-before-report), SARIF, audit log, coordinator + mapper, safe stubs.
 - Project set up: AGPL-3.0, governance, CI, PRD, architecture, ADRs, threat model.
 
-## Next — validation (Phase 2)
-- Stand up a vulnerable-app lab (Juice Shop, DVWA, crAPI) + XBOW benchmarks.
-- Run Strix, Shannon, PentAGI side by side; pick what to port; test a few models
-  (one closed, one local).
+Positioning: open-source, local-first, evidence-driven — best at proving
+**authorization and business-logic flaws in web apps and APIs** (D10).
 
-## Then — MVP (v0.2 → v0.7)
-- v0.2: coordinator + ephemeral workers; first class (SQLi) proven end to end
-  with a deterministic validator + report.
-- v0.3: IDOR (A/B accounts) and XSS (headless browser); consensus; dedup.
-- v0.4: per-task model routing (optional hosted "head" model such as Claude +
-  local workers; offline by default); full guardrails (command checker, impact
-  levels, kill switch); proposed MCP control surface (ADR-0008).
-- v0.5: white-box (source + live reconciliation, Shannon-style).
+## Next — baseline (Phase 2, step 1)
+- Scan Juice Shop and crAPI with Paratz v0.3 and record what it finds and
+  misses (Phase 7 metrics). Every later version must beat this baseline.
+
+## Then — MVP (v0.2 → v0.8)
+- v0.2 [done]: coordinator + ephemeral workers; SQLi proven end to end.
+- v0.3 [done]: IDOR (A/B accounts), XSS (headless browser), consensus, dedup,
+  per-task model routing; local UI with plan approval, live run and stop.
+- v0.4: discovery & sessions — crawler (forms, JS routes, XHR/fetch), request
+  bodies (form + JSON) as test inputs, scripted login per account.
+- v0.5: API engine — OpenAPI import, N-role authorization matrix (BOLA +
+  privilege escalation), mass assignment, then GraphQL.
 - v0.6: SARIF/GitHub Action/severity gate; fix re-test by replaying the PoC.
-- v0.7: advanced auth (TOTP/OTP/SSO), memory, editable threat model.
+- v0.7: white-box (source + live reconciliation, Shannon-style).
+- v0.8: advanced auth (TOTP/OTP/SSO), memory across runs.
+- With the first shell tool (any version): Docker sandbox (limits, egress =
+  scope, no host socket) + command checker. Required before 1.0.
+- Side by side with Strix, Shannon, PentAGI on the same targets; publish results.
 
 ## Later — 1.0 and beyond
 - Alpha → beta → RC → 1.0 (signed artifacts, SBOM, SLSA).
 - v2 ideas: internal-network runner (Horizon3-style), cloud, mobile, AI/MCP
-  targets, web UI, advanced chaining.
+  targets, web UI, advanced chaining / attack graph, MCP control surface
+  (ADR-0008).

@@ -151,11 +151,13 @@ each version introduces:
 
 | Version | Blueprint stage it unlocks | New architecture |
 |---|---|---|
-| v0.3 *(in progress)* | §4 swarm, §5 validate | XSS worker+validator · consensus · dedup |
-| v0.4 | §9 guardrails | command checker · impact dial · panic · escalation gate |
-| v0.5 | §3 context | `context/`: code reader + code↔live reconciliation |
+| v0.3 *(done)* | §4 swarm, §5 validate | XSS worker+validator · consensus · dedup · plan approval gate (UI) |
+| v0.4 | §1 map, §2 auth | browser crawler (forms, JS routes, XHR/fetch) · body/JSON inputs · scripted login |
+| v0.5 | §4 niche (authz/API) | spec parser (OpenAPI, then GraphQL) · N-role authorization matrix · mass assignment |
 | v0.6 | §8 CI, §7 re-test | `ci/` + Action · SARIF gate · validator-replay re-test |
-| v0.7 | §2 auth, §3 threat model, §7 memory | advanced auth · editable threat-model gate · `memory/` |
+| v0.7 | §3 context | `context/`: code reader + code↔live reconciliation |
+| v0.8 | §2 auth, §7 memory | advanced auth · `memory/` |
+| first shell tool | §9 guardrails | real Docker sandbox · command checker · escalation gate |
 | v1.x | §4 flagship niche | `llm_app` worker (prompt-injection / MCP abuse) · `mcp/` fix-handoff · `serve/` web UI · EN/FR auditor reports |
 | v2 | *(out of 1.0 scope)* | internal network / lateral movement — new, higher-risk product line |
 
