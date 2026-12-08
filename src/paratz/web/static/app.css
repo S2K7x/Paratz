@@ -144,6 +144,48 @@ pre { background: #040506; border: 1px solid var(--line); padding: 14px 16px; ov
 .status-line { font-family: var(--mono); font-size: 10.5px; letter-spacing: .08em; color: var(--faint); text-transform: uppercase; }
 .status-line.err { color: var(--crit); }
 
+/* ---- new scan --------------------------------------------------------- */
+a.btn { text-decoration: none; }
+.small { font-size: 12.5px; }
+.warn.banner { display: flex; gap: 12px; align-items: flex-start; text-transform: uppercase; letter-spacing: .06em; font-size: 11.5px; }
+.field { margin-bottom: 16px; }
+.field:last-child { margin-bottom: 0; }
+.field label { display: block; font-family: var(--mono); font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase;
+  color: var(--muted); margin-bottom: 7px; }
+.opt { color: var(--faint); letter-spacing: .08em; }
+input[type=url], input:not([type]), .field input { width: 100%; background: #040506; border: 1px solid var(--line2); color: var(--ink);
+  font-family: var(--mono); font-size: 13px; padding: 11px 12px; border-radius: 0; }
+.field input:focus { outline: 1px solid var(--ink); outline-offset: -1px; border-color: var(--ink); }
+.field input:disabled { color: var(--faint); border-color: var(--line); cursor: not-allowed; }
+.field input::placeholder { color: var(--faint); }
+.check-line { margin: 8px 0 0; font-family: var(--mono); font-size: 11.5px; letter-spacing: .04em; min-height: 1.5em; color: var(--faint); }
+.check-line.ok { color: var(--proven); }
+.check-line.bad { color: var(--crit); }
+#roe-fix .cmd { display: flex; gap: 8px; margin-top: 10px; }
+#roe-fix p { color: var(--warn); margin: 10px 0 0; font-size: 13px; }
+.impact { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.impact label { position: relative; border: 1px solid var(--line2); padding: 14px 14px 14px 40px; cursor: pointer; display: block; }
+.impact label b { display: block; font-weight: 500; margin-bottom: 4px; }
+.impact label span { color: var(--muted); font-size: 12.5px; }
+.impact input { position: absolute; left: 14px; top: 17px; accent-color: var(--ink); margin: 0; }
+.impact label:has(input:checked) { border-color: var(--ink); background: rgba(255,255,255,.035); }
+.impact label:has(input:disabled) { cursor: not-allowed; opacity: .45; }
+.impact label:has(input:focus-visible) { outline: 1px solid var(--ink); outline-offset: 2px; }
+.checkline { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; color: var(--ink); cursor: pointer; margin: 4px 0 12px; }
+.checkline input { margin-top: 3px; accent-color: var(--proven); }
+.checkline input:disabled + span { color: var(--faint); }
+.consent { border: 1px solid var(--line2); padding: 14px 16px; margin: 0 0 16px; }
+#launch:disabled, .btn:disabled { opacity: .4; cursor: not-allowed; }
+#launch-off .cmd { display: flex; gap: 8px; margin-top: 8px; }
+#launch-off p { color: var(--muted); margin: 14px 0 0; font-size: 13px; }
+.job h2 .pill { margin-left: 10px; }
+.events { list-style: none; margin: 0 0 16px; padding: 0; font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+.events li { padding: 6px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.events li b { color: var(--ink); font-weight: 400; margin-right: 8px; }
+.events li .g { color: var(--proven); }
+.pill.running { color: var(--ink); }
+.pill.failed { color: var(--crit); border-color: rgba(209,88,79,.5); }
+
 /* ---- onboarding ------------------------------------------------------- */
 .link { all: unset; cursor: pointer; font-family: var(--mono); font-size: 10px; letter-spacing: .12em; text-transform: uppercase;
   color: var(--faint); font-weight: 400; }
@@ -209,6 +251,7 @@ dialog#tour p b { color: var(--ink); font-weight: 500; }
   .pipeline li { row-gap: 2px; }
   .pipeline li > span:last-child { grid-column: 2; }
   .legend li { grid-template-columns: 1fr; gap: 4px; }
+  .impact { grid-template-columns: 1fr; }
   dialog#tour { padding: 20px 18px 16px; }
   .hud, .hud.tl { display: none; }
   .wrap { padding: 16px; }

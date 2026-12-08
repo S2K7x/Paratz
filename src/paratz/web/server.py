@@ -1,7 +1,10 @@
-"""``paratz serve``: the local, read-only web UI.
+"""``paratz serve``: the local web UI.
 
 Standard library only (no framework, no build step). The server is a viewer of
-the scan output directories; it never writes and never starts a scan.
+the scan output directories, plus one write action: launching a scan
+(``POST /api/scans``, see ``launch.py``). It never edits the rules of
+engagement or any existing file. ``paratz serve --read-only`` turns launching
+off, and it is always off unless the server is bound to loopback.
 
 Safety defaults:
 
@@ -10,26 +13,34 @@ Safety defaults:
 - Checks the ``Host`` header against the bound address, so a malicious web page
   cannot read the API through DNS rebinding.
 - Serves only a fixed list of static files (no path is ever joined from the
-  URL), only ``GET``/``HEAD``, with a strict Content-Security-Policy and no
-  third-party resources (no CDN, no web fonts: nothing leaves the machine).
+  URL), with a strict Content-Security-Policy and no third-party resources (no
+  CDN, no web fonts: nothing leaves the machine).
+- A launch must come from this machine, carry the per-server secret token
+  (only readable same-origin from ``/api/meta``), be a JSON body (which a
+  cross-site form cannot send without a CORS preflight, never answered here),
+  and carry a matching ``Origin`` when the browser sends one.
 """
 
 from __future__ import annotations
 
+import hmac
+import ipaddress
 import json
 import os
 import re
+import secrets
 import threading
 import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from .. import __version__, onboarding
 from ..hostinfo import HostProfile, OllamaStatus, detect_host, probe_ollama
 from ..llm.sizing import recommend
+from .launch import LaunchError, ScanManager, preview
 from .runs import dashboard_summary, discover_runs
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -54,6 +65,8 @@ SECURITY_HEADERS = {
 }
 
 OLLAMA_CACHE_SECONDS = 30.0
+MAX_BODY_BYTES = 16 * 1024
+TOKEN_HEADER = "X-Paratz-Token"
 
 LOOPBACK_NAMES = {"127.0.0.1", "localhost", "::1"}
 WILDCARD_BINDS = {"", "0.0.0.0", "::"}
@@ -89,6 +102,10 @@ class ParatzHandler(BaseHTTPRequestHandler):
     project_root: Path
     hosts: set[str]
     quiet: bool = False
+    manager: ScanManager
+    token: str
+    launch_enabled: bool = False
+    launch_reason: str = ""
     _host: HostProfile | None = None
     _ollama: tuple[float, OllamaStatus] | None = None
     _lock = threading.Lock()
@@ -166,7 +183,26 @@ class ParatzHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/meta":
-            self._json(HTTPStatus.OK, {"version": __version__, "runs_root": str(self.runs_root)})
+            meta = {
+                "version": __version__,
+                "runs_root": str(self.runs_root),
+                "launch": {"enabled": self.launch_enabled, "reason": self.launch_reason},
+            }
+            if self.launch_enabled:
+                # Same-origin only: no CORS headers, and the Host check stops
+                # DNS rebinding, so another site cannot read this token.
+                meta["token"] = self.token
+            self._json(HTTPStatus.OK, meta)
+            return
+
+        if path == "/api/scan/preview":
+            query = parse_qs(urlsplit(self.path).query)
+            target = (query.get("target") or [""])[0]
+            self._json(HTTPStatus.OK, preview(self.project_root, target or None))
+            return
+
+        if path == "/api/scans/active":
+            self._json(HTTPStatus.OK, self.manager.status())
             return
 
         if path == "/api/onboarding":
@@ -198,7 +234,69 @@ class ParatzHandler(BaseHTTPRequestHandler):
     def _read_only(self) -> None:
         self._error(HTTPStatus.METHOD_NOT_ALLOWED, "the Paratz UI is read-only")
 
-    do_POST = do_PUT = do_PATCH = do_DELETE = _read_only
+    do_PUT = do_PATCH = do_DELETE = _read_only
+
+    def _client_is_local(self) -> bool:
+        try:
+            ip = ipaddress.ip_address(self.client_address[0])
+        except ValueError:
+            return False
+        mapped = getattr(ip, "ipv4_mapped", None)
+        return ip.is_loopback or bool(mapped and mapped.is_loopback)
+
+    def _origin_ok(self) -> bool:
+        origin = self.headers.get("Origin")
+        if origin is None:
+            return True  # non-browser client; the token still applies
+        parsed = urlsplit(origin)
+        return parsed.scheme == "http" and parsed.netloc.lower() in self.hosts
+
+    def do_POST(self) -> None:
+        # Read the (bounded) body first: answering without reading it makes
+        # some clients see a connection reset instead of the error.
+        try:
+            length = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            length = -1
+        if length < 0 or length > MAX_BODY_BYTES:
+            self.close_connection = True
+            self._error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "request body too large")
+            return
+        raw = self.rfile.read(length) if length else b""
+
+        if not self._host_ok():
+            self._error(HTTPStatus.MISDIRECTED_REQUEST, "unexpected Host header")
+            return
+        if urlsplit(self.path).path != "/api/scans":
+            self._read_only()
+            return
+        if not self.launch_enabled:
+            self._error(HTTPStatus.FORBIDDEN, self.launch_reason)
+            return
+        if not self._client_is_local():
+            self._error(HTTPStatus.FORBIDDEN, "scans can only be launched from this machine")
+            return
+        token = self.headers.get(TOKEN_HEADER) or ""
+        if not hmac.compare_digest(token.encode(), self.token.encode()) or not self._origin_ok():
+            self._error(HTTPStatus.FORBIDDEN, "missing or wrong token; reload the page")
+            return
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if ctype != "application/json":
+            self._error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "send JSON")
+            return
+        try:
+            body = json.loads(raw or b"{}")
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            self._error(HTTPStatus.BAD_REQUEST, "the body must be a JSON object")
+            return
+        try:
+            job = self.manager.start(body)
+        except LaunchError as exc:
+            self._error(HTTPStatus(exc.status), exc.message)
+            return
+        self._json(HTTPStatus.ACCEPTED, job.to_dict())
 
 
 def make_server(
@@ -208,6 +306,7 @@ def make_server(
     quiet: bool = False,
     extra_hosts: list[str] | None = None,
     project_root: str | Path | None = None,
+    read_only: bool = False,
 ) -> ThreadingHTTPServer:
     """Build (but do not start) the UI server. ``port=0`` picks a free port."""
     handler = type("BoundParatzHandler", (ParatzHandler,), {})
@@ -215,6 +314,17 @@ def make_server(
     # Where paratz.roe.json / paratz.models.json live (read for onboarding only).
     handler.project_root = Path(project_root) if project_root else Path.cwd()
     handler._lock = threading.Lock()
+    handler.manager = ScanManager(handler.project_root, handler.runs_root)
+    handler.token = secrets.token_urlsafe(32)
+    if read_only:
+        handler.launch_enabled, handler.launch_reason = False, "started with --read-only"
+    elif host not in LOOPBACK_NAMES:
+        handler.launch_enabled = False
+        handler.launch_reason = (
+            "launching scans is only available when the UI listens on this machine only (127.0.0.1)"
+        )
+    else:
+        handler.launch_enabled, handler.launch_reason = True, ""
     handler.quiet = quiet
     server_cls = ThreadingHTTPServer
     if ":" in host:

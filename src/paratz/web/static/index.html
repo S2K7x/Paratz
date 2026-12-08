@@ -22,12 +22,12 @@
       </div>
       <nav class="nav" aria-label="Sections">
         <button type="button" class="on" data-screen="dash" aria-current="page"><span class="no">01</span> Dashboard</button>
-        <button type="button" disabled title="Coming in a later version"><span class="no">02</span> New scan <span class="soon">SOON</span></button>
+        <button type="button" data-screen="new"><span class="no">02</span> New scan</button>
         <button type="button" disabled title="Coming in a later version"><span class="no">03</span> Threat model <span class="soon">SOON</span></button>
         <button type="button" disabled title="Coming in a later version"><span class="no">04</span> Live run <span class="soon">SOON</span></button>
         <button type="button" id="open-guide" title="What Paratz does, and how to get started"><span class="no">?</span> Guide</button>
       </nav>
-      <div class="foot">AGPL-3.0<br><span id="version">PARATZ</span><br>READ-ONLY VIEWER<br>NO CLOUD · NO TELEMETRY</div>
+      <div class="foot">AGPL-3.0<br><span id="version">PARATZ</span><br><span id="mode">LOCAL</span><br>NO CLOUD · NO TELEMETRY</div>
     </aside>
 
     <main class="content">
@@ -71,7 +71,10 @@ paratz scan --target URL --roe paratz.roe.json --out-dir paratz-out/my-scan</pre
         </div>
         <div class="row spread">
           <p class="status-line" id="status" role="status">Loading…</p>
-          <button type="button" class="btn ghost sm" id="refresh">↻ Refresh</button>
+          <div class="row">
+            <button type="button" class="btn ghost sm" id="refresh">↻ Refresh</button>
+            <a class="btn sm" href="#/new">+ New scan</a>
+          </div>
         </div>
         <div class="block xc" id="machine" hidden>
           <h2>This machine <span class="tag" id="machine-tag"></span></h2>
@@ -79,6 +82,75 @@ paratz scan --target URL --roe paratz.roe.json --out-dir paratz-out/my-scan</pre
           <p class="fit" id="machine-fit"></p>
         </div>
         <p class="note">A run with 0 proven findings is a real result, not a failure. An incomplete run is not a clean bill of health: some points could not be tested.</p>
+      </section>
+
+      <!-- 02 · NEW SCAN -->
+      <section class="screen" id="new" hidden>
+        <div class="eyebrow">02 — Configure</div>
+        <h1>New scan</h1>
+        <p class="lede">A scan needs a target and rules of engagement. Paratz checks the target against your scope before anything is sent.</p>
+        <div class="warn banner" role="note"><span aria-hidden="true">⚠</span><div>A scan can change or delete data and send email. Use staging and a dedicated test account, and keep backups. Paratz is non-destructive by default.</div></div>
+
+        <form id="scan-form" novalidate>
+          <div class="block xc">
+            <h2>Target &amp; authorization</h2>
+            <div class="field">
+              <label for="scan-target">Target URL</label>
+              <input id="scan-target" name="target" type="url" inputmode="url" autocomplete="off" spellcheck="false"
+                     required aria-describedby="scan-check">
+              <p class="check-line" id="scan-check" role="status"></p>
+            </div>
+            <div class="field">
+              <label>Rules of engagement <span class="opt">// REQUIRED · READ FROM FILE</span></label>
+              <p class="mono muted small" id="roe-file"></p>
+              <pre id="roe-preview">Loading…</pre>
+              <div id="roe-fix" hidden></div>
+            </div>
+          </div>
+
+          <div class="block">
+            <h2>Context <span class="tag">OPTIONAL · COMING SOON</span></h2>
+            <p class="muted small">These will deepen the scan once the engine uses them. They are shown so you know what is coming; nothing here is sent yet.</p>
+            <div class="field"><label for="ctx-repo">Source repo <span class="opt">// WHITE-BOX, READ-ONLY</span></label><input id="ctx-repo" disabled placeholder="./src"></div>
+            <div class="field"><label for="ctx-spec">API spec <span class="opt">// OPENAPI MAP SEED</span></label><input id="ctx-spec" disabled placeholder="openapi.json"></div>
+            <div class="field"><label for="ctx-notes">Business notes <span class="opt">// FLOWS THAT MATTER</span></label><input id="ctx-notes" disabled placeholder="orders belong to one tenant; admins at /admin"></div>
+          </div>
+
+          <div class="block">
+            <h2>Impact level <span class="tag" id="impact-tag"></span></h2>
+            <div class="impact" role="radiogroup" aria-label="Impact level" id="impact">
+              <label><input type="radio" name="impact" value="off"><b>Off</b><span>Recon &amp; mapping only, no exploitation attempts</span></label>
+              <label><input type="radio" name="impact" value="moderate"><b>Moderate</b><span>Exploit to prove, non-destructive, no chaining</span></label>
+              <label><input type="radio" name="impact" value="deep"><b>Deep</b><span>Fuller exploitation, still non-destructive</span></label>
+            </div>
+            <p class="muted small" id="impact-note"></p>
+          </div>
+
+          <div class="block">
+            <h2>Run options</h2>
+            <div class="field">
+              <label for="scan-name">Output folder <span class="opt">// INSIDE THE RUNS DIRECTORY</span></label>
+              <input id="scan-name" name="name" autocomplete="off" spellcheck="false" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9._\-]*">
+            </div>
+            <label class="checkline"><input type="checkbox" id="scan-browser"> <span>Use the headless browser to prove XSS <span class="muted" id="browser-note"></span></span></label>
+            <p class="muted small" id="model-note"></p>
+          </div>
+
+          <label class="checkline consent"><input type="checkbox" id="scan-ack"> <span>I am authorized to test this target, and I have read the warning above.</span></label>
+          <div class="row spread">
+            <p class="status-line" id="launch-status" role="status"></p>
+            <button type="submit" class="btn" id="launch" disabled>Launch scan <span aria-hidden="true">→</span></button>
+          </div>
+          <div id="launch-off" hidden></div>
+        </form>
+
+        <div class="block xc job" id="job" hidden aria-live="polite">
+          <h2><span id="job-title">Scan running</span> <span id="job-pill"></span></h2>
+          <div class="kv" id="job-kv"></div>
+          <ol class="events" id="job-events"></ol>
+          <div class="row" id="job-actions"></div>
+          <p class="note">Detailed live coverage arrives with the Live run screen. Closing this page does not stop the scan; stopping <span class="mono">paratz serve</span> does.</p>
+        </div>
       </section>
 
       <!-- RUN DETAIL -->

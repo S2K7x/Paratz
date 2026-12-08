@@ -10,6 +10,17 @@ Next up (Phase 6, v0.4): full guardrails — command checker, impact levels, kil
 switch, and rate-limiting policy.
 
 ### Added
+- "New scan" screen in `paratz serve`: enter a target, see the rules of
+  engagement it will run under and whether the target is in scope (checked
+  live), optionally lower the impact level, name the output folder, confirm
+  authorization, and launch; the scan's progress and result appear on the same
+  screen, with a link to its detail view. Launches use the same `Coordinator`
+  as `paratz scan` (new `scanning.run_scan`), read the RoE from
+  `paratz.roe.json` without ever editing it, can only lower the impact level,
+  run one at a time, and always write into a new folder under the runs
+  directory. The single write endpoint (`POST /api/scans`) needs a per-server
+  token, a JSON body and a matching `Origin`, accepts only local clients, and
+  is off when the UI listens beyond 127.0.0.1 or with `paratz serve --read-only`.
 - Onboarding. `paratz setup` is a guided, re-runnable first run (checks the
   machine, offers a model that fits it, writes the rules of engagement; never
   overwrites). `paratz doctor [--json]` checks the setup and names the next

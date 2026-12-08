@@ -54,12 +54,20 @@ function sevBadge(sev) {
 function show(screen, marker) {
   for (const s of document.querySelectorAll(".screen")) s.hidden = s.id !== screen;
   $("marker").textContent = marker;
+  const navScreen = screen === "run" ? "dash" : screen;
+  for (const b of document.querySelectorAll(".nav button[data-screen]")) {
+    const on = b.dataset.screen === navScreen;
+    b.classList.toggle("on", on);
+    if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  }
   window.scrollTo(0, 0);
 }
 function route() {
   const m = location.hash.match(/^#\/run\/([0-9a-f]{12})$/);
   if (m) {
     showRun(m[1]);
+  } else if (location.hash === "#/new") {
+    showNewScan();
   } else {
     show("dash", "DASHBOARD");
     if (onbData) renderOnboarding(onbData);
@@ -297,7 +305,13 @@ function renderOnboarding(d) {
         el("span", { cls: "d", text: s.detail }),
       ]);
       li.setAttribute("aria-label", `${s.title}: ${s.done ? "done" : "to do"}`);
-      if (s.command) li.append(commandRow(s.command));
+      if (s.id === "scan" && meta.launch.enabled && !s.done) {
+        const go = el("a", { cls: "btn sm", text: "Open New scan →" });
+        go.href = "#/new";
+        li.append(el("div", { cls: "cmd" }, [go]));
+      } else if (s.command) {
+        li.append(commandRow(s.command));
+      }
       list.append(li);
     }
   }
@@ -387,17 +401,282 @@ function initTour() {
   $("onb-hide").addEventListener("click", () => { store.set("onbHidden", "1"); $("onb").hidden = true; });
 }
 
+
+// ---- new scan -------------------------------------------------------------
+// Launching goes through POST /api/scans with the per-server token from
+// /api/meta. The server re-checks everything (RoE, scope, impact ceiling,
+// one scan at a time); the checks here only make the form honest and quick.
+let meta = { launch: { enabled: false, reason: "" } };
+let preview = null;
+let job = null;
+let jobTimer = null;
+let nameTouched = false;
+let previewSeq = 0;
+const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+async function postJson(path, body) {
+  const resp = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json", "X-Paratz-Token": meta.token || "" },
+    body: JSON.stringify(body),
+    cache: "no-store",
+  });
+  let data = {};
+  try { data = await resp.json(); } catch (_) { /* empty body */ }
+  if (!resp.ok) throw new Error(data.error || `${resp.status} ${resp.statusText}`);
+  return data;
+}
+
+function cliCommand() {
+  const target = $("scan-target").value.trim() || "URL";
+  const name = $("scan-name").value.trim() || "my-scan";
+  const runs = meta.runs_root ? meta.runs_root.replace(/\\/g, "/") : "paratz-out";
+  let cmd = `paratz scan --target "${target}" --roe paratz.roe.json --out-dir "${runs}/${name}"`;
+  if (!$("scan-browser").checked) cmd += " --no-browser";
+  return cmd;
+}
+
+function roeLines(r) {
+  const list = (xs) => (xs && xs.length ? `[${xs.join(", ")}]` : "[]");
+  return [
+    `authorized_by: ${r.authorized_by}`,
+    `scope.allow:   ${list(r.allowed_hosts)}${r.allowed_cidrs && r.allowed_cidrs.length ? `  cidrs ${list(r.allowed_cidrs)}` : ""}`,
+    `scope.deny:    ${list(r.denied_hosts)}`,
+    `paths.deny:    ${list(r.denied_paths)}`,
+    `impact_level:  ${r.impact_level}${r.allow_destructive ? "  (destructive ALLOWED)" : "  (non-destructive)"}`,
+    `rate_limit:    ${r.max_requests_per_second} req/s · consensus ${r.consensus_runs}`,
+    `accounts:      ${r.accounts.length ? r.accounts.join(", ") + "   # for cross-account IDOR" : "none (IDOR tests skipped)"}`,
+  ].join("\n");
+}
+
+function renderPreview(p) {
+  preview = p;
+  const r = p.roe;
+  $("roe-file").textContent = r.file;
+  const fix = $("roe-fix");
+  fix.replaceChildren();
+  if (r.state === "ok") {
+    $("roe-preview").textContent = roeLines(r);
+    fix.hidden = true;
+  } else {
+    $("roe-preview").textContent = r.state === "missing" ? "No rules of engagement yet." : r.message;
+    const command = r.state === "missing" ? "paratz setup" : "edit paratz.roe.json";
+    fix.append(
+      el("p", { text: r.state === "missing"
+        ? "A scan needs rules of engagement: who authorized the test and what is in scope. Create them in the terminal (they are not edited from this page):"
+        : "Fix the rules of engagement in the file, then come back — this page reloads them:" }),
+      commandRow(command),
+    );
+    fix.hidden = false;
+  }
+
+  // Impact: default to the RoE's level; anything above it is not allowed.
+  const order = p.impact_levels;
+  const ceiling = r.state === "ok" ? order.indexOf(r.impact_level) : -1;
+  const current = document.querySelector('input[name="impact"]:checked');
+  for (const input of document.querySelectorAll('input[name="impact"]')) {
+    const idx = order.indexOf(input.value);
+    input.disabled = idx > ceiling;
+    if (input.disabled && input.checked) input.checked = false;
+  }
+  if (!current || current.disabled) {
+    const def = document.querySelector(`input[name="impact"][value="${r.impact_level}"]`);
+    if (def && !def.disabled) def.checked = true;
+  }
+  $("impact-tag").textContent = r.state === "ok" ? `ROE ALLOWS UP TO ${r.impact_level.toUpperCase()}` : "";
+  $("impact-note").textContent = r.state === "ok"
+    ? "You can lower the level for this scan. Raising it means changing paratz.roe.json, which records who authorized it."
+    : "";
+
+  const browser = $("scan-browser");
+  if (!browser.dataset.init) {
+    browser.checked = p.browser_available;
+    browser.dataset.init = "1";
+  }
+  browser.disabled = !p.browser_available;
+  if (!p.browser_available) browser.checked = false;
+  $("browser-note").textContent = p.browser_available ? "" : "(not installed: pip install 'paratz[browser]' — XSS is skipped)";
+  $("model-note").textContent = p.models.source === "offline"
+    ? "AI: offline engine (no model). Choose one with paratz init-models — it is sized to this machine."
+    : `AI: ${p.models.configured.join(", ")} (from ${p.models.source === "file" ? "paratz.models.json" : "PARATZ_* variables"}).`;
+
+  const check = $("scan-check");
+  check.classList.remove("ok", "bad");
+  if (!p.target) {
+    check.textContent = "Enter the URL of an application you are authorized to test.";
+  } else if (p.target.allowed) {
+    check.classList.add("ok");
+    check.textContent = `✓ In scope — ${p.target.reason}`;
+  } else {
+    check.classList.add("bad");
+    check.textContent = `✗ Refused — ${p.target.reason}. Nothing will be sent.`;
+  }
+  if (p.suggested_name && !nameTouched) $("scan-name").value = p.suggested_name;
+  updateLaunch();
+}
+
+async function loadPreview() {
+  const seq = ++previewSeq;
+  const target = $("scan-target").value.trim();
+  try {
+    const p = await api(`/api/scan/preview${target ? `?target=${encodeURIComponent(target)}` : ""}`);
+    if (seq === previewSeq) renderPreview(p);
+  } catch (err) {
+    $("scan-check").textContent = `Could not check the target (${err.message}).`;
+  }
+}
+
+function updateLaunch() {
+  const running = job && job.state === "running";
+  const nameOk = NAME_RE.test($("scan-name").value.trim());
+  const ready = Boolean(
+    meta.launch.enabled && preview && preview.roe.state === "ok" && preview.target && preview.target.allowed
+    && $("scan-ack").checked && nameOk && !running,
+  );
+  $("launch").disabled = !ready;
+  const status = $("launch-status");
+  status.classList.remove("err");
+  if (running) status.textContent = "A scan is running — wait for it to finish.";
+  else if (!nameOk) status.textContent = "Output folder: letters, digits, '.', '_' or '-' only.";
+  else if (preview && preview.target && preview.target.allowed && !$("scan-ack").checked) status.textContent = "Tick the authorization box to launch.";
+  else status.textContent = "";
+
+  const off = $("launch-off");
+  off.hidden = meta.launch.enabled;
+  if (!meta.launch.enabled) {
+    off.replaceChildren(
+      el("p", { text: `Launching from this page is off: ${meta.launch.reason || "unavailable"}. Run the same scan in a terminal:` }),
+      commandRow(cliCommand()),
+    );
+  }
+}
+
+async function launch(event) {
+  event.preventDefault();
+  if ($("launch").disabled) return;
+  const impact = document.querySelector('input[name="impact"]:checked');
+  $("launch").disabled = true;
+  $("launch-status").textContent = "Starting…";
+  try {
+    job = await postJson("/api/scans", {
+      target: $("scan-target").value.trim(),
+      name: $("scan-name").value.trim(),
+      impact_level: impact ? impact.value : null,
+      browser: $("scan-browser").checked,
+      acknowledged: $("scan-ack").checked,
+    });
+    renderJob(job);
+    pollJob();
+  } catch (err) {
+    $("launch-status").classList.add("err");
+    $("launch-status").textContent = `Not launched: ${err.message}`;
+    $("launch").disabled = false;
+  }
+}
+
+function describeEvent(e) {
+  const where = [e.url, e.param ? `[${e.param}]` : ""].filter(Boolean).join(" ");
+  const what = e.objective || e.vuln_class || e.stage || "";
+  const li = el("li", {}, [el("b", { text: e.event }), document.createTextNode([what, where].filter(Boolean).join(" · "))]);
+  if (e.confirmed === true) li.append(el("span", { cls: "g", text: "  ✓ confirmed" }));
+  return li;
+}
+
+function renderJob(j) {
+  // When a scan this page was watching ends, ask for consent again before the
+  // next launch, and suggest a fresh folder name.
+  if (job && job.state === "running" && j && j.state !== "running") {
+    $("scan-ack").checked = false;
+    nameTouched = false;
+    loadPreview();
+  }
+  job = j;
+  const box = $("job");
+  if (!j || j.state === "idle") { box.hidden = true; updateLaunch(); return; }
+  box.hidden = false;
+  const running = j.state === "running";
+  const status = running ? "running" : j.state === "failed" ? "failed"
+    : !j.authorized ? "refused" : j.errors ? "incomplete" : "complete";
+  $("job-title").textContent = running ? "Scan running" : j.state === "failed" ? "Scan failed" : "Scan finished";
+  $("job-pill").replaceChildren(el("span", { cls: `pill ${status}`, text: status }));
+  const elapsed = ((j.ended || Date.now() / 1000) - j.started);
+  const rows = [
+    ["Target", j.target],
+    ["Output", j.out_dir],
+    ["Impact", j.impact_level],
+    ["Elapsed", duration(elapsed)],
+    ["Audit events", String(j.events ?? 0)],
+  ];
+  if (!running && j.state === "done") rows.push(["Proven", String(j.proven)]);
+  if (j.error) rows.push(["Error", j.error]);
+  fillKv($("job-kv"), rows);
+  $("job-events").replaceChildren(...(j.recent || []).map(describeEvent));
+  const actions = $("job-actions");
+  actions.replaceChildren();
+  if (!running) {
+    if (j.run_id) {
+      const open = el("a", { cls: "btn sm", text: "Open results →" });
+      open.href = `#/run/${j.run_id}`;
+      actions.append(open);
+    }
+    const again = el("button", { cls: "btn ghost sm", text: "New scan" });
+    again.type = "button";
+    again.addEventListener("click", () => {
+      $("job").hidden = true; job = null; nameTouched = false;
+      $("scan-ack").checked = false; $("scan-name").value = ""; loadPreview();
+    });
+    actions.append(again);
+  }
+  updateLaunch();
+}
+
+async function pollJob() {
+  clearTimeout(jobTimer);
+  try {
+    renderJob(await api("/api/scans/active"));
+  } catch (_) { /* keep the last state; retry below */ }
+  if (job && job.state === "running") {
+    jobTimer = setTimeout(pollJob, 1500);
+  } else {
+    loadRuns();
+    loadOnboarding();
+  }
+}
+
+function initNewScan() {
+  // Set here, not in the HTML: the page itself carries no external URL.
+  $("scan-target").placeholder = "https://staging.example.com/search?q=test";
+  let debounce = null;
+  $("scan-target").addEventListener("input", () => {
+    clearTimeout(debounce);
+    debounce = setTimeout(loadPreview, 300);
+  });
+  $("scan-name").addEventListener("input", () => { nameTouched = true; updateLaunch(); });
+  $("scan-ack").addEventListener("change", updateLaunch);
+  $("scan-browser").addEventListener("change", updateLaunch);
+  $("scan-form").addEventListener("submit", launch);
+}
+
+function showNewScan() {
+  show("new", "NEW SCAN");
+  loadPreview();
+  pollJob();
+  $("scan-target").focus();
+}
+
 // ---- boot -----------------------------------------------------------------
 document.addEventListener("DOMContentLoaded", async () => {
   $("refresh").addEventListener("click", loadRuns);
   $("back").addEventListener("click", () => { location.hash = "#/"; });
   for (const b of document.querySelectorAll(".nav button[data-screen]")) {
-    b.addEventListener("click", () => { location.hash = "#/"; });
+    b.addEventListener("click", () => { location.hash = b.dataset.screen === "new" ? "#/new" : "#/"; });
   }
+  initNewScan();
   window.addEventListener("hashchange", route);
   try {
-    const meta = await api("/api/meta");
+    meta = await api("/api/meta");
     $("version").textContent = `PARATZ ${meta.version}`;
+    $("mode").textContent = meta.launch.enabled ? "LOCAL LAUNCH ENABLED" : "READ-ONLY VIEWER";
     $("runs-root").textContent = meta.runs_root;
   } catch (_) { /* status line reports the failure below */ }
   initTour();

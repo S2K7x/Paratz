@@ -37,6 +37,18 @@ they become relevant (a refused or incomplete scan, several scans sharing a
 folder, running in CI). In the terminal, one short tip may follow a scan; set
 `PARATZ_NO_TIPS=1` to turn them off (they are always off when `CI` is set).
 
+### Launching a scan from the browser
+
+The **New scan** screen (`#/new`) launches the same scan as `paratz scan`. It
+shows the rules of engagement from `paratz.roe.json` (read-only: authorization
+stays a deliberate edit of that file), checks the target against the scope as
+you type, lets you lower — never raise — the impact level, and writes each scan
+into a new folder under the runs directory. Only one scan runs at a time.
+
+Launching is only possible from this machine: the UI must listen on 127.0.0.1
+(the default), and each launch carries a per-server token. Start the UI with
+`paratz serve --read-only` to turn launching off entirely.
+
 ### A model that fits the machine
 
 Paratz never suggests a local model the host cannot run. It measures RAM, free

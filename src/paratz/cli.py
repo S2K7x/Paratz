@@ -27,13 +27,11 @@ from pathlib import Path
 
 from . import __version__
 from .browser import build_browser
-from .coordinator import Coordinator
 from .findings import Severity, max_severity
 from .llm import build_provider
 from .llm import write_template as write_models_template
-from .report import to_markdown
 from .roe import RulesOfEngagement, write_template
-from .sarif import to_sarif
+from .scanning import run_scan
 
 
 def _cmd_version(_args: argparse.Namespace) -> int:
@@ -427,15 +425,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
 
     browser = build_browser(enabled=not args.no_browser)
 
-    coordinator = Coordinator(
-        roe=roe, audit_path=out_dir / "audit.jsonl", provider=provider, browser=browser
-    )
-    result = coordinator.scan(args.target)
-
-    (out_dir / "report.md").write_text(to_markdown(result), encoding="utf-8")
-    (out_dir / "findings.sarif").write_text(
-        json.dumps(to_sarif(result.findings), indent=2), encoding="utf-8"
-    )
+    result = run_scan(args.target, roe, out_dir, provider, browser)
 
     if not result.authorized:
         print(f"REFUSED: {result.reason}", file=sys.stderr)
@@ -483,7 +473,13 @@ def _cmd_serve(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
     try:
-        server = make_server(runs_dir, host=args.host, port=args.port, extra_hosts=args.allow_host)
+        server = make_server(
+            runs_dir,
+            host=args.host,
+            port=args.port,
+            extra_hosts=args.allow_host,
+            read_only=args.read_only,
+        )
     except OSError as exc:
         print(f"could not start the UI on {args.host}:{args.port}: {exc}", file=sys.stderr)
         return 2
@@ -491,8 +487,12 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     shown = f"[{host}]" if ":" in host else host
     if host in ("0.0.0.0", "::"):
         shown = "127.0.0.1"
-    print(f"Paratz UI (read-only) on http://{shown}:{port}/")
+    handler = server.RequestHandlerClass
+    mode = "scans can be launched" if handler.launch_enabled else "read-only"
+    print(f"Paratz UI ({mode}) on http://{shown}:{port}/")
     print(f"  reading scans from: {runs_dir.resolve()}")
+    if handler.launch_enabled:
+        print(f"  launches use the rules of engagement in: {handler.project_root.resolve()}")
     print("  press Ctrl+C to stop")
     try:
         server.serve_forever()
@@ -579,6 +579,9 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         metavar="NAME",
         help="extra Host name the UI may be reached by (repeatable)",
+    )
+    p_serve.add_argument(
+        "--read-only", action="store_true", help="view scans only; do not allow launching one"
     )
     p_serve.set_defaults(func=_cmd_serve)
     return parser
