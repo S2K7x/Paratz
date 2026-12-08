@@ -192,5 +192,22 @@ TEMPLATE = {
 }
 
 
-def write_template(path: str | Path) -> None:
-    Path(path).write_text(json.dumps(TEMPLATE, indent=2) + "\n", encoding="utf-8")
+def template_for(model: str | None = None, api_base: str | None = None) -> dict:
+    """The models template, with every local route set to ``model``.
+
+    ``paratz init-models`` and ``paratz setup`` pass the model sized for this
+    host (``llm.sizing.recommend``), so a fresh config never asks for more than
+    the machine can run.
+    """
+    config = json.loads(json.dumps(TEMPLATE))  # deep copy
+    if model:
+        local = {"model": model, "api_base": api_base or _DEFAULT_OLLAMA_BASE}
+        config["default"] = dict(local)
+        config["roles"]["coordinator"] = dict(local)
+        config["roles"]["worker:sqli"] = dict(local)
+    return config
+
+
+def write_template(path: str | Path, model: str | None = None, api_base: str | None = None) -> None:
+    config = template_for(model, api_base)
+    Path(path).write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")

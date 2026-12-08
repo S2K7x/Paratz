@@ -25,6 +25,7 @@
         <button type="button" disabled title="Coming in a later version"><span class="no">02</span> New scan <span class="soon">SOON</span></button>
         <button type="button" disabled title="Coming in a later version"><span class="no">03</span> Threat model <span class="soon">SOON</span></button>
         <button type="button" disabled title="Coming in a later version"><span class="no">04</span> Live run <span class="soon">SOON</span></button>
+        <button type="button" id="open-guide" title="What Paratz does, and how to get started"><span class="no">?</span> Guide</button>
       </nav>
       <div class="foot">AGPL-3.0<br><span id="version">PARATZ</span><br>READ-ONLY VIEWER<br>NO CLOUD · NO TELEMETRY</div>
     </aside>
@@ -41,6 +42,13 @@
           <span class="chip"><span class="no">03</span> Prove</span>
           <span class="chip"><span class="no">04</span> Report</span>
         </div>
+        <div class="block xc onb" id="onb" hidden>
+          <h2><span>Getting started <span class="tag" id="onb-count"></span></span>
+            <button type="button" class="link" id="onb-hide">Hide</button></h2>
+          <progress id="onb-progress" max="1" value="0" aria-label="Setup progress"></progress>
+          <ol class="steps" id="onb-steps"></ol>
+        </div>
+        <div id="tips" aria-live="polite"></div>
         <div class="stats">
           <div class="stat"><div class="n g" id="stat-proven">–</div><div class="l">Proven findings</div></div>
           <div class="stat"><div class="n" id="stat-scans">–</div><div class="l">Scans run</div></div>
@@ -65,6 +73,11 @@ paratz scan --target URL --roe paratz.roe.json --out-dir paratz-out/my-scan</pre
           <p class="status-line" id="status" role="status">Loading…</p>
           <button type="button" class="btn ghost sm" id="refresh">↻ Refresh</button>
         </div>
+        <div class="block xc" id="machine" hidden>
+          <h2>This machine <span class="tag" id="machine-tag"></span></h2>
+          <div class="kv" id="machine-kv"></div>
+          <p class="fit" id="machine-fit"></p>
+        </div>
         <p class="note">A run with 0 proven findings is a real result, not a failure. An incomplete run is not a clean bill of health: some points could not be tested.</p>
       </section>
 
@@ -87,5 +100,51 @@ paratz scan --target URL --roe paratz.roe.json --out-dir paratz-out/my-scan</pre
     </main>
   </div>
   </div>
+
+  <dialog id="tour" aria-labelledby="tour-title">
+    <div class="tour-head">
+      <span class="eyebrow" id="tour-step"></span>
+      <button type="button" class="link" id="tour-skip">Skip</button>
+    </div>
+    <div class="tour-slide" data-slide="0">
+      <h2 id="tour-title">Welcome to Paratz</h2>
+      <p>Paratz tests a web application <b>you are authorized to test</b>, the way an attacker would — and reports only what it can prove.</p>
+      <ol class="pipeline">
+        <li><span class="no">01</span><b>Map</b><span>lists what can be attacked (in scope only).</span></li>
+        <li><span class="no">02</span><b>Attack</b><span>sends crafted requests, one worker per weakness.</span></li>
+        <li><span class="no">03</span><b>Prove</b><span>a deterministic validator confirms the exploit.</span></li>
+        <li><span class="no">04</span><b>Report</b><span>markdown, SARIF for CI, and this dashboard.</span></li>
+      </ol>
+    </div>
+    <div class="tour-slide" data-slide="1" hidden>
+      <h2>Proven, or nothing</h2>
+      <p>A finding appears only once it was exploited and reproduced. No “possible” issues, no guesses.</p>
+      <ul class="legend">
+        <li><span class="pill complete">complete</span> every point was tested — 0 findings is a real result.</li>
+        <li><span class="pill incomplete">incomplete</span> some points could not be tested; absence of findings there proves nothing.</li>
+        <li><span class="pill refused">refused</span> the target was outside your rules of engagement; nothing was sent.</li>
+      </ul>
+    </div>
+    <div class="tour-slide" data-slide="2" hidden>
+      <h2>Sized to this machine</h2>
+      <p>Paratz runs offline by default. If you want an AI model to plan attacks, it suggests one that fits your hardware — never one your machine cannot run.</p>
+      <div class="kv" id="tour-machine"></div>
+      <p class="fit" id="tour-fit"></p>
+    </div>
+    <div class="tour-slide" data-slide="3" hidden>
+      <h2>Three commands to start</h2>
+      <pre>paratz setup     # check this machine, write the project files
+paratz scan --target URL --roe paratz.roe.json --out-dir paratz-out/first
+paratz serve     # this dashboard</pre>
+      <p class="muted">The checklist on the dashboard follows your progress. Reopen this guide any time from <b>? Guide</b>.</p>
+    </div>
+    <div class="tour-foot">
+      <div class="dots" id="tour-dots" aria-hidden="true"></div>
+      <div class="row">
+        <button type="button" class="btn ghost sm" id="tour-back">Back</button>
+        <button type="button" class="btn sm" id="tour-next">Next</button>
+      </div>
+    </div>
+  </dialog>
 </body>
 </html>

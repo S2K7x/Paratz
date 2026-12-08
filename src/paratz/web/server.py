@@ -17,14 +17,19 @@ Safety defaults:
 from __future__ import annotations
 
 import json
+import os
 import re
+import threading
+import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from .. import __version__
+from .. import __version__, onboarding
+from ..hostinfo import HostProfile, OllamaStatus, detect_host, probe_ollama
+from ..llm.sizing import recommend
 from .runs import dashboard_summary, discover_runs
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -47,6 +52,8 @@ SECURITY_HEADERS = {
     "Referrer-Policy": "no-referrer",
     "Cross-Origin-Resource-Policy": "same-origin",
 }
+
+OLLAMA_CACHE_SECONDS = 30.0
 
 LOOPBACK_NAMES = {"127.0.0.1", "localhost", "::1"}
 WILDCARD_BINDS = {"", "0.0.0.0", "::"}
@@ -79,8 +86,41 @@ class ParatzHandler(BaseHTTPRequestHandler):
 
     # Set by make_server().
     runs_root: Path
+    project_root: Path
     hosts: set[str]
     quiet: bool = False
+    _host: HostProfile | None = None
+    _ollama: tuple[float, OllamaStatus] | None = None
+    _lock = threading.Lock()
+
+    # ---- machine profile (cached: hardware does not change while serving) --
+    @classmethod
+    def _machine(cls) -> tuple[HostProfile, OllamaStatus]:
+        with cls._lock:
+            if cls._host is None:
+                cls._host = detect_host()
+            now = time.monotonic()
+            if cls._ollama is None or now - cls._ollama[0] > OLLAMA_CACHE_SECONDS:
+                cls._ollama = (now, probe_ollama())
+            return cls._host, cls._ollama[1]
+
+    def _onboarding(self) -> dict:
+        host, ollama = self._machine()
+        rec = recommend(host, ollama)
+        runs = discover_runs(self.runs_root)
+        env = dict(os.environ)
+        source, models = onboarding.configured_models(self.project_root, env)
+        return {
+            "host": host.to_dict(),
+            "ollama": ollama.to_dict(),
+            "recommendation": rec.to_dict(),
+            "models": {"source": source, "configured": models},
+            "steps": onboarding.as_dicts(onboarding.checklist(self.project_root, runs, env, rec)),
+            "tips": onboarding.as_dicts(
+                onboarding.tips(self.project_root, runs, host, ollama, rec, env)
+            ),
+            "project_root": str(self.project_root),
+        }
 
     # ---- plumbing -------------------------------------------------------
     def _send(self, status: int, body: bytes, content_type: str, cache: bool = False) -> None:
@@ -129,6 +169,10 @@ class ParatzHandler(BaseHTTPRequestHandler):
             self._json(HTTPStatus.OK, {"version": __version__, "runs_root": str(self.runs_root)})
             return
 
+        if path == "/api/onboarding":
+            self._json(HTTPStatus.OK, self._onboarding())
+            return
+
         if path == "/api/runs":
             runs = discover_runs(self.runs_root)
             self._json(
@@ -163,10 +207,14 @@ def make_server(
     port: int = 8787,
     quiet: bool = False,
     extra_hosts: list[str] | None = None,
+    project_root: str | Path | None = None,
 ) -> ThreadingHTTPServer:
     """Build (but do not start) the UI server. ``port=0`` picks a free port."""
     handler = type("BoundParatzHandler", (ParatzHandler,), {})
     handler.runs_root = Path(runs_root)
+    # Where paratz.roe.json / paratz.models.json live (read for onboarding only).
+    handler.project_root = Path(project_root) if project_root else Path.cwd()
+    handler._lock = threading.Lock()
     handler.quiet = quiet
     server_cls = ThreadingHTTPServer
     if ":" in host:

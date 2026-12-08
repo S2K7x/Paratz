@@ -18,10 +18,35 @@ The project language is **English**.
 # tests (standard library only — nothing to install)
 PYTHONPATH=src python -m unittest discover -s tests -v
 
-# create a rules-of-engagement file, then scan an AUTHORIZED target
-PYTHONPATH=src python -m paratz init-roe
-PYTHONPATH=src python -m paratz scan --target http://localhost/ --roe paratz.roe.json
+# first run: checks this machine, suggests a model that fits it, writes the
+# rules of engagement (safe to re-run; never overwrites a file)
+PYTHONPATH=src python -m paratz setup
+
+# where am I, what's next? (machine, model fit, Ollama, RoE, browser, scans)
+PYTHONPATH=src python -m paratz doctor
+
+# scan an AUTHORIZED target, then open the dashboard
+PYTHONPATH=src python -m paratz scan --target http://localhost/ --roe paratz.roe.json --out-dir paratz-out/first
+PYTHONPATH=src python -m paratz serve
 ```
+
+The dashboard opens with a short guide (what Paratz does, what "proven" and
+each scan status mean, what this machine can run) and a getting-started
+checklist that ticks itself off from the files on disk. Tips then appear when
+they become relevant (a refused or incomplete scan, several scans sharing a
+folder, running in CI). In the terminal, one short tip may follow a scan; set
+`PARATZ_NO_TIPS=1` to turn them off (they are always off when `CI` is set).
+
+### A model that fits the machine
+
+Paratz never suggests a local model the host cannot run. It measures RAM, free
+memory and GPU memory (NVIDIA via `nvidia-smi`, Apple Silicon unified memory),
+then picks the largest Qwen2.5-Coder size (1.5B → 32B, 4-bit as Ollama ships
+them) whose memory need — download size + ~20% + context — fits the budget:
+90% of VRAM on a GPU, or half the RAM on a CPU (capped at 7B there, as bigger
+models are too slow on a CPU). Below ~2 GB it stays on the offline engine. Set
+`PARATZ_MODEL_BUDGET_GB` to leave memory free for other work. `paratz models`,
+`paratz doctor` and `paratz scan` warn if a configured local model is too big.
 
 ### Models (optional — runs offline by default)
 
@@ -42,7 +67,7 @@ export PARATZ_COORDINATOR_MODEL=anthropic/claude-opus-4-20250514
 PYTHONPATH=src python -m paratz scan --target http://localhost/ --roe paratz.roe.json
 
 # full control: a config file mapping each role to a model
-PYTHONPATH=src python -m paratz init-models   # writes paratz.models.json
+PYTHONPATH=src python -m paratz init-models   # writes paratz.models.json, sized to this machine
 PYTHONPATH=src python -m paratz scan --target http://localhost/ --roe paratz.roe.json --models paratz.models.json
 ```
 

@@ -62,6 +62,7 @@ function route() {
     showRun(m[1]);
   } else {
     show("dash", "DASHBOARD");
+    if (onbData) renderOnboarding(onbData);
   }
 }
 
@@ -138,6 +139,7 @@ function kv(pairs) {
 
 async function showRun(id) {
   show("run", "SCAN");
+  store.set("reviewed", "1"); // checklist step "Review the results"
   $("run-target").textContent = "loading…";
   $("run-status").replaceChildren();
   $("run-kv").replaceChildren();
@@ -203,6 +205,188 @@ async function showRun(id) {
   $("run-note").textContent = `FULL EVIDENCE → ${run.directory}${sep}report.md · audit.jsonl (append-only)`;
 }
 
+
+// ---- onboarding -----------------------------------------------------------
+// Progress is derived by the server from files on disk; only per-viewer
+// conveniences (tour seen, checklist hidden, tips dismissed) live in the
+// browser, and the UI works the same if storage is unavailable.
+const store = {
+  get(key) { try { return localStorage.getItem(`paratz.${key}`); } catch (_) { return null; } },
+  set(key, value) { try { localStorage.setItem(`paratz.${key}`, value); } catch (_) { /* private mode */ } },
+};
+function dismissed() {
+  try { return new Set(JSON.parse(store.get("tipsDismissed") || "[]")); } catch (_) { return new Set(); }
+}
+let onbData = null;
+
+function copyButton(text) {
+  const btn = el("button", { cls: "copy", text: "Copy" });
+  btn.type = "button";
+  btn.setAttribute("aria-label", `Copy command: ${text}`);
+  btn.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      btn.textContent = "Copied";
+    } catch (_) {
+      btn.textContent = "Select it";
+    }
+    setTimeout(() => { btn.textContent = "Copy"; }, 1500);
+  });
+  return btn;
+}
+function commandRow(text) {
+  return el("div", { cls: "cmd" }, [el("code", { text }), copyButton(text)]);
+}
+function gb(v) { return v === null || v === undefined ? "unknown" : `${Number(v).toFixed(1)} GB`; }
+
+function machineRows(d) {
+  const h = d.host, r = d.recommendation, gpu = (h.gpus || []).slice().sort((a, b) => b.vram_gb - a.vram_gb)[0];
+  const rows = [
+    ["System", `${h.os} ${h.arch} · ${h.cpu_count} threads`],
+    ["Memory", `${gb(h.ram_gb)} RAM${h.ram_available_gb ? ` · ${gb(h.ram_available_gb)} free` : ""}`],
+    ["Accelerator", gpu ? `${gpu.name} · ${gb(gpu.vram_gb)}` : "none found — CPU inference"],
+    ["Model budget", gb(r.budget_gb)],
+    ["Suggested", r.model ? `${r.model.replace("ollama/", "")} · ${r.label}` : "offline engine (no model)"],
+  ];
+  rows.push(["Ollama", d.ollama.reachable ? `running · ${Object.keys(d.ollama.models).length} model(s)` : "not running"]);
+  return rows;
+}
+function fillKv(box, rows) {
+  box.replaceChildren();
+  for (const [k, v] of rows) {
+    box.append(el("span", { cls: "k", text: k }));
+    box.append(el("span", { text: v }));
+  }
+}
+function fitText(d) {
+  const r = d.recommendation;
+  const parts = [r.reason];
+  if (r.model && !r.installed) parts.push(d.ollama.reachable ? `Download it once: ${r.pull_command}.` : `Install Ollama (ollama.com), then: ${r.pull_command}.`);
+  if (r.installed) parts.push("Already downloaded.");
+  return parts.join(" ");
+}
+
+function renderOnboarding(d) {
+  onbData = d;
+  const reviewed = store.get("reviewed") === "1";
+  // You are already in the dashboard, so the last step is a click, not a command.
+  const steps = d.steps.map((s) => (s.id === "review"
+    ? { ...s, done: reviewed, command: null, detail: "Click any scan in the list below to see what was proven and how." }
+    : s));
+  const required = steps.filter((s) => !s.optional);
+  const doneCount = steps.filter((s) => s.done).length;
+  const allRequiredDone = required.every((s) => s.done);
+
+  const block = $("onb");
+  block.hidden = allRequiredDone || store.get("onbHidden") === "1";
+  $("onb-count").textContent = `${doneCount}/${steps.length}`;
+  $("onb-progress").max = steps.length;
+  $("onb-progress").value = doneCount;
+  const list = $("onb-steps");
+  const fingerprint = JSON.stringify(steps.map((s) => [s.id, s.done, s.detail]));
+  if (list.dataset.fingerprint !== fingerprint) {
+    list.dataset.fingerprint = fingerprint;
+    list.replaceChildren();
+    const current = steps.find((s) => !s.done && !s.optional) || steps.find((s) => !s.done);
+    for (const s of steps) {
+      const title = el("span", { cls: "t", text: s.title });
+      if (s.optional) title.append(el("span", { cls: "opt", text: "optional" }));
+      const li = el("li", { cls: `${s.done ? "done" : ""} ${s === current ? "current" : ""}` }, [
+        el("span", { cls: "box", text: s.done ? "✓" : "" }),
+        title,
+        el("span", { cls: "d", text: s.detail }),
+      ]);
+      li.setAttribute("aria-label", `${s.title}: ${s.done ? "done" : "to do"}`);
+      if (s.command) li.append(commandRow(s.command));
+      list.append(li);
+    }
+  }
+
+  // Tips: contextual, most important first, each dismissable.
+  const gone = dismissed();
+  const tipsBox = $("tips");
+  const tipFingerprint = JSON.stringify(d.tips.filter((t) => !gone.has(t.id)).map((t) => t.id));
+  if (tipsBox.dataset.fingerprint !== tipFingerprint) {
+    tipsBox.dataset.fingerprint = tipFingerprint;
+    tipsBox.replaceChildren();
+    for (const t of d.tips.filter((x) => !gone.has(x.id)).slice(0, 3)) {
+      const close = el("button", { cls: "link", text: "Dismiss" });
+      close.type = "button";
+      close.addEventListener("click", () => {
+        const set = dismissed(); set.add(t.id);
+        store.set("tipsDismissed", JSON.stringify([...set]));
+        renderOnboarding(onbData);
+      });
+      const body = el("div", {}, [el("span", { cls: "k", text: t.level === "warn" ? "Warning" : "Tip" }), document.createTextNode(t.text)]);
+      const box = el("div", { cls: `tip ${t.level === "warn" ? "warn" : ""}` }, [body, close]);
+      if (t.command) box.append(commandRow(t.command));
+      tipsBox.append(box);
+    }
+  }
+
+  // This machine.
+  $("machine").hidden = false;
+  $("machine-tag").textContent = d.recommendation.accelerator.toUpperCase();
+  fillKv($("machine-kv"), machineRows(d));
+  const configured = d.models.configured;
+  $("machine-fit").textContent = configured.length
+    ? `Configured: ${configured.join(", ")}. ${fitText(d)}`
+    : `${fitText(d)} Paratz runs offline until you choose a model (paratz init-models).`;
+  fillKv($("tour-machine"), machineRows(d));
+  $("tour-fit").textContent = fitText(d);
+}
+
+async function loadOnboarding() {
+  try {
+    renderOnboarding(await api("/api/onboarding"));
+  } catch (_) { /* the dashboard still works without it */ }
+}
+
+// ---- guided tour ----------------------------------------------------------
+let slide = 0;
+function showSlide(n) {
+  const slides = document.querySelectorAll(".tour-slide");
+  slide = Math.max(0, Math.min(n, slides.length - 1));
+  slides.forEach((s, i) => { s.hidden = i !== slide; });
+  $("tour-step").textContent = `Guide · ${slide + 1} / ${slides.length}`;
+  $("tour-back").disabled = slide === 0;
+  $("tour-back").hidden = slide === 0;
+  $("tour-next").textContent = slide === slides.length - 1 ? "Get started" : "Next";
+  const dots = $("tour-dots");
+  dots.replaceChildren(...[...slides].map((_, i) => el("span", { cls: i === slide ? "on" : "" })));
+}
+function openTour() {
+  const dialog = $("tour");
+  showSlide(0);
+  if (typeof dialog.showModal === "function") dialog.showModal(); else dialog.setAttribute("open", "");
+  $("tour-next").focus();
+}
+function closeTour() {
+  store.set("welcomed", "1");
+  const dialog = $("tour");
+  if (dialog.open) dialog.close();
+}
+function initTour() {
+  const dialog = $("tour");
+  $("tour-next").addEventListener("click", () => {
+    if (slide === document.querySelectorAll(".tour-slide").length - 1) closeTour(); else showSlide(slide + 1);
+  });
+  $("tour-back").addEventListener("click", () => showSlide(slide - 1));
+  $("tour-skip").addEventListener("click", closeTour);
+  dialog.addEventListener("close", () => store.set("welcomed", "1"));
+  dialog.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowRight") showSlide(slide + 1);
+    if (e.key === "ArrowLeft") showSlide(slide - 1);
+  });
+  $("open-guide").addEventListener("click", () => {
+    store.set("onbHidden", "0");
+    location.hash = "#/";
+    if (onbData) renderOnboarding(onbData);
+    openTour();
+  });
+  $("onb-hide").addEventListener("click", () => { store.set("onbHidden", "1"); $("onb").hidden = true; });
+}
+
 // ---- boot -----------------------------------------------------------------
 document.addEventListener("DOMContentLoaded", async () => {
   $("refresh").addEventListener("click", loadRuns);
@@ -216,7 +400,11 @@ document.addEventListener("DOMContentLoaded", async () => {
     $("version").textContent = `PARATZ ${meta.version}`;
     $("runs-root").textContent = meta.runs_root;
   } catch (_) { /* status line reports the failure below */ }
-  await loadRuns();
+  initTour();
+  await Promise.all([loadRuns(), loadOnboarding()]);
   route();
-  setInterval(() => { if (!document.hidden && !$("dash").hidden) loadRuns(); }, REFRESH_MS);
+  if (store.get("welcomed") !== "1") openTour();
+  setInterval(() => {
+    if (!document.hidden && !$("dash").hidden) { loadRuns(); loadOnboarding(); }
+  }, REFRESH_MS);
 });

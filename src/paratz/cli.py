@@ -1,5 +1,8 @@
 """Command-line interface.
 
+    paratz                (welcome + what to do next)
+    paratz setup          (guided first run, sized to this machine)
+    paratz doctor [--json]
     paratz version
     paratz init-roe [--out paratz.roe.json]
     paratz scan --target URL --roe paratz.roe.json [--out-dir OUT]
@@ -18,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -48,13 +52,36 @@ def _cmd_init_roe(args: argparse.Namespace) -> int:
     return 0
 
 
+def _host_context(probe_ollama: bool = True):
+    """Detect this machine, the local Ollama server, and the model that fits."""
+    from .hostinfo import detect_host
+    from .hostinfo import probe_ollama as _probe
+    from .llm.sizing import recommend
+
+    host = detect_host()
+    ollama = _probe() if probe_ollama else None
+    return host, ollama, recommend(host, ollama)
+
+
 def _cmd_init_models(args: argparse.Namespace) -> int:
     out = Path(args.out)
     if out.exists() and not args.force:
         print(f"refusing to overwrite existing {out} (use --force)", file=sys.stderr)
         return 1
-    write_models_template(out)
+    model = args.model
+    _host, ollama, rec = _host_context()
+    if model is None:
+        model = rec.model
+        if model:
+            print(f"This machine: {rec.reason}")
+            print(f"Suggested model: {model} ({rec.label}).")
+        else:
+            print(rec.reason)
+            print("Writing the template anyway; edit it if you want to use a hosted model.")
+    write_models_template(out, model=model, api_base=ollama.base_url if ollama else None)
     print(f"wrote model-routing template to {out}")
+    if model and rec.pull_command and model == rec.model:
+        print(f"Download it once with: {rec.pull_command}")
     print("Edit it to pick your models, then scan with: paratz scan ... --models " + str(out))
     print("API keys are read from the environment (e.g. ANTHROPIC_API_KEY), never this file.")
     print("Delete the file (or omit --models) to run fully offline.")
@@ -77,6 +104,288 @@ def _cmd_models(args: argparse.Namespace) -> int:
     if routing == {"default": "stub"}:
         print("\nRunning fully offline (deterministic stub, no API key).")
         print("Power it up: set PARATZ_COORDINATOR_MODEL, or 'paratz init-models'.")
+    else:
+        from .llm.sizing import fit_warning
+
+        host, ollama, _rec = _host_context()
+        for model in dict.fromkeys(routing.values()):
+            warning = fit_warning(model, host, ollama.models if ollama else None)
+            if warning:
+                print(f"\nWARNING: {warning}")
+    return 0
+
+
+# ---- onboarding -------------------------------------------------------------
+_MARK = {"ok": "[ok]", "warn": "[!!]", "fail": "[xx]", "info": "[--]"}
+
+
+def _fmt_gb(value: float | None) -> str:
+    return f"{value:.1f} GB" if value is not None else "unknown"
+
+
+def _doctor_report(project: Path, runs_dir: Path) -> dict:
+    import importlib.util
+    import platform
+
+    from .llm.config import _config_from_env
+    from .onboarding import checklist, configured_models, roe_state, tips
+    from .web.runs import discover_runs
+
+    host, ollama, rec = _host_context()
+    runs = discover_runs(runs_dir)
+    roe, roe_msg = roe_state(project)
+    source, models = configured_models(project, dict(os.environ))
+    checks = []
+
+    def add(status: str, name: str, detail: str, fix: str | None = None) -> None:
+        checks.append({"status": status, "name": name, "detail": detail, "fix": fix})
+
+    py_ok = sys.version_info >= (3, 11)
+    add(
+        "ok" if py_ok else "fail",
+        "Python",
+        platform.python_version(),
+        None if py_ok else "Paratz needs Python 3.11+",
+    )
+    gpu = host.best_gpu
+    add(
+        "info",
+        "Machine",
+        f"{host.os} {host.arch}, {host.cpu_count} CPU threads, RAM {_fmt_gb(host.ram_gb)}"
+        f" ({_fmt_gb(host.ram_available_gb)} free), "
+        + (f"GPU {gpu.name} {gpu.vram_gb:.1f} GB" if gpu else "no supported GPU (CPU inference)"),
+    )
+    if rec.model:
+        add(
+            "info",
+            "Model that fits",
+            f"{rec.model} ({rec.label}) - {rec.reason}",
+            rec.pull_command,
+        )
+    else:
+        add("info", "Model that fits", rec.reason)
+
+    if ollama is not None and ollama.reachable:
+        installed = ", ".join(sorted(ollama.models)) or "no models yet"
+        add(
+            "ok",
+            "Ollama",
+            f"running at {ollama.base_url} (v{ollama.version}); installed: {installed}",
+        )
+    else:
+        local_needed = any(m.startswith(("ollama/", "ollama_chat/")) for m in models)
+        add(
+            "warn" if local_needed else "info",
+            "Ollama",
+            f"not reachable at {ollama.base_url if ollama else '?'}",
+            "Install it from https://ollama.com to run a local model (optional).",
+        )
+
+    if source == "offline":
+        add(
+            "info",
+            "AI routing",
+            "offline engine (no model, no API key)",
+            "paratz init-models  # optional",
+        )
+    else:
+        add("ok", "AI routing", f"{', '.join(models) or '?'} (from {source})")
+        if importlib.util.find_spec("litellm") is None:
+            add(
+                "fail",
+                "LLM support",
+                "models are configured but 'litellm' is not installed",
+                "pip install 'paratz[llm]'",
+            )
+        missing_keys = [env for m in models if (env := _key_env_for(m)) and not os.environ.get(env)]
+        if missing_keys:
+            add(
+                "fail",
+                "API keys",
+                f"missing {', '.join(sorted(set(missing_keys)))}",
+                "set the variable in your shell (never in a file)",
+            )
+        if source == "env" and _config_from_env(dict(os.environ)) is None:
+            add("warn", "AI routing", "PARATZ_* variables look empty")
+
+    roe_status = {"ok": "ok", "missing": "warn", "template": "warn", "invalid": "fail"}[roe]
+    roe_fix = {
+        "missing": "paratz init-roe",
+        "template": "edit paratz.roe.json",
+        "invalid": "fix paratz.roe.json",
+    }.get(roe)
+    add(roe_status, "Rules of engagement", roe_msg, roe_fix)
+
+    has_browser = importlib.util.find_spec("playwright") is not None
+    add(
+        "ok" if has_browser else "info",
+        "Headless browser",
+        "playwright installed (XSS can be proven)"
+        if has_browser
+        else "not installed: XSS is skipped",
+        None if has_browser else "pip install 'paratz[browser]' && playwright install chromium",
+    )
+    add("info", "Scans", f"{len(runs)} found in {runs_dir}")
+
+    steps = checklist(project, runs, recommendation=rec)
+    return {
+        "checks": checks,
+        "host": host.to_dict(),
+        "ollama": ollama.to_dict() if ollama else None,
+        "recommendation": rec.to_dict(),
+        "steps": [s.__dict__ for s in steps],
+        "tips": [t.__dict__ for t in tips(project, runs, host, ollama, rec)],
+    }
+
+
+def _key_env_for(model: str) -> str | None:
+    from .llm.config import _default_key_env
+
+    return _default_key_env(model)
+
+
+def _cmd_doctor(args: argparse.Namespace) -> int:
+    report = _doctor_report(Path(args.project_dir), Path(args.runs_dir))
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(f"paratz {__version__} doctor\n")
+        for c in report["checks"]:
+            print(f"  {_MARK[c['status']]} {c['name']}: {c['detail']}")
+            if c["fix"]:
+                print(f"       -> {c['fix']}")
+        todo = [s for s in report["steps"] if not s["done"] and s["id"] != "review"]
+        if todo:
+            step = todo[0]
+            print(f"\nNext step: {step['title']}\n  {step['command']}")
+        for tip in report["tips"]:
+            if tip["level"] == "warn":
+                print(f"\nWARNING: {tip['text']}")
+    return 1 if any(c["status"] == "fail" for c in report["checks"]) else 0
+
+
+def _ask(prompt: str, default: str = "") -> str:
+    try:
+        answer = input(f"{prompt}{f' [{default}]' if default else ''}: ").strip()
+    except EOFError:
+        return default
+    return answer or default
+
+
+def _yes(prompt: str, default: bool = True) -> bool:
+    answer = _ask(f"{prompt} ({'Y/n' if default else 'y/N'})").lower()
+    return default if not answer else answer.startswith(("y", "o"))  # o: "oui"
+
+
+def _cmd_setup(args: argparse.Namespace) -> int:
+    """Guided first run. Safe to re-run: it never overwrites an existing file."""
+    from .onboarding import MODELS_FILE, ROE_FILE, roe_state
+    from .roe import TEMPLATE as ROE_TEMPLATE
+
+    project = Path(args.project_dir)
+    interactive = not args.yes and sys.stdin.isatty()
+    print(
+        "Paratz setup\n\n"
+        "Paratz attacks a web target you are AUTHORIZED to test, and reports only\n"
+        "what it can prove with a reproducible exploit. It runs on this machine;\n"
+        "nothing is sent anywhere except to the target and the AI model you choose.\n"
+    )
+
+    # 1. The machine.
+    print("1/3  Checking this machine...")
+    host, ollama, rec = _host_context()
+    gpu = host.best_gpu
+    print(
+        f"     RAM {_fmt_gb(host.ram_gb)}, "
+        + (f"GPU {gpu.name} ({gpu.vram_gb:.1f} GB)" if gpu else "no supported GPU")
+    )
+    print(f"     {rec.reason}\n")
+
+    # 2. The AI model (optional, sized to the machine).
+    print("2/3  AI model (optional - Paratz also works fully offline)")
+    models_path = project / MODELS_FILE
+    if models_path.exists():
+        print(f"     {MODELS_FILE} already exists; leaving it as is.\n")
+    elif args.offline or not rec.model:
+        print("     Staying offline: no model, no download, no API key.\n")
+    else:
+        use = (
+            _yes(f"     Use {rec.model} ({rec.label}, needs ~{rec.need_gb:.1f} GB)?")
+            if interactive
+            else True
+        )
+        if use:
+            write_models_template(
+                models_path, model=rec.model, api_base=ollama.base_url if ollama else None
+            )
+            print(f"     wrote {models_path}")
+            if ollama is None or not ollama.reachable:
+                print("     Ollama is not running: install it from https://ollama.com, then:")
+            if rec.pull_command:
+                print(f"       {rec.pull_command}")
+            print()
+        else:
+            print("     OK, staying offline. Run 'paratz init-models' later to change that.\n")
+
+    # 3. Rules of engagement.
+    print("3/3  Rules of engagement (who authorized the test, what is in scope)")
+    roe_path = project / ROE_FILE
+    state, _msg = roe_state(project)
+    if state != "missing":
+        print(f"     {ROE_FILE} already exists ({state}); leaving it as is.\n")
+    else:
+        roe = json.loads(json.dumps(ROE_TEMPLATE))
+        filled = False
+        if interactive:
+            who = _ask("     Who authorized this test (name or email)")
+            target = _ask("     Host you are authorized to test (e.g. staging.example.com)")
+            if who and target:
+                roe["authorized_by"] = who
+                roe["scope"]["allowed_hosts"] = [target]
+                roe.pop("accounts", None)  # optional; only for IDOR tests
+                filled = True
+        roe_path.write_text(json.dumps(roe, indent=2) + "\n", encoding="utf-8")
+        print(f"     wrote {roe_path}")
+        if not filled:
+            print("     Edit it: replace every 'REPLACE WITH' value before scanning.")
+        print()
+
+    print("Next:")
+    print("  paratz doctor                         # check everything")
+    print(f"  paratz scan --target URL --roe {ROE_FILE} --out-dir paratz-out/first")
+    print("  paratz serve                          # see results in your browser")
+    return 0
+
+
+def _print_tip(project: Path, runs_dir: Path, host=None, ollama=None, rec=None) -> None:
+    """One short, relevant tip after a command (terminal only, rate-limited)."""
+    from .onboarding import next_cli_tip, tips, tips_enabled
+    from .web.runs import discover_runs
+
+    if not tips_enabled():
+        return
+    try:
+        tip = next_cli_tip(tips(project, discover_runs(runs_dir), host, ollama, rec))
+    except Exception:  # noqa: BLE001 (a tip must never break a command)
+        return
+    if tip:
+        print(f"\ntip: {tip.text}", file=sys.stderr)
+        if tip.command:
+            print(f"     {tip.command}", file=sys.stderr)
+
+
+def _cmd_welcome() -> int:
+    from .onboarding import ROE_FILE
+
+    print(f"paratz {__version__} - AI pentesting that proves before it reports.\n")
+    if not Path(ROE_FILE).exists():
+        print("New here? One command prepares everything for this machine:\n")
+        print("  paratz setup\n")
+    else:
+        print("  paratz doctor    check your setup and what to do next")
+        print("  paratz scan      scan an authorized target")
+        print("  paratz serve     open the dashboard\n")
+    print("All commands: paratz --help")
     return 0
 
 
@@ -103,6 +412,19 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         print(f"invalid models config: {exc}", file=sys.stderr)
         return 2
 
+    # Offline check only (no network): warn before a long scan if a local model
+    # is clearly too big for this machine.
+    describe = getattr(provider, "describe", None)
+    used = describe().values() if callable(describe) else [getattr(provider, "name", "")]
+    if any(str(m).startswith(("ollama/", "ollama_chat/")) for m in used):
+        from .hostinfo import detect_host
+        from .llm.sizing import fit_warning
+
+        host = detect_host()
+        for model in dict.fromkeys(used):
+            if warning := fit_warning(str(model), host):
+                print(f"WARNING: {warning}", file=sys.stderr)
+
     browser = build_browser(enabled=not args.no_browser)
 
     coordinator = Coordinator(
@@ -117,6 +439,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
 
     if not result.authorized:
         print(f"REFUSED: {result.reason}", file=sys.stderr)
+        _print_tip(Path.cwd(), out_dir.resolve().parent)
         return 3
 
     print(f"Scanned {args.target}")
@@ -129,16 +452,18 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         print(f"  ERRORS: {len(result.errors)} injection point(s) could not be tested")
     print(f"  report: {out_dir / 'report.md'}")
 
+    code = 0
     gate = Severity(args.fail_on)
     top = max_severity(result.findings)
     if top is not None and top.rank >= gate.rank:
         print(f"severity gate: {top.value} >= {gate.value}", file=sys.stderr)
-        return 1
-    if result.errors:
+        code = 1
+    elif result.errors:
         for err in result.errors:
             print(f"error: {err}", file=sys.stderr)
-        return 4
-    return 0
+        code = 4
+    _print_tip(Path.cwd(), out_dir.resolve().parent)
+    return code
 
 
 def _cmd_serve(args: argparse.Namespace) -> int:
@@ -181,7 +506,21 @@ def _cmd_serve(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="paratz", description="AI penetration testing tool")
     parser.add_argument("--version", action="version", version=f"paratz {__version__}")
-    sub = parser.add_subparsers(dest="command", required=True)
+    sub = parser.add_subparsers(dest="command")
+
+    p_setup = sub.add_parser(
+        "setup", help="guided first run: check this machine, pick a model that fits, write the RoE"
+    )
+    p_setup.add_argument("--project-dir", default=".", help="where to write the project files")
+    p_setup.add_argument("--yes", action="store_true", help="non-interactive: accept the defaults")
+    p_setup.add_argument("--offline", action="store_true", help="do not configure an AI model")
+    p_setup.set_defaults(func=_cmd_setup)
+
+    p_doctor = sub.add_parser("doctor", help="check your setup and show the next step")
+    p_doctor.add_argument("--project-dir", default=".")
+    p_doctor.add_argument("--runs-dir", default="paratz-out")
+    p_doctor.add_argument("--json", action="store_true", help="machine-readable output")
+    p_doctor.set_defaults(func=_cmd_doctor)
 
     sub.add_parser("version", help="print the version").set_defaults(func=_cmd_version)
 
@@ -193,6 +532,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_initm = sub.add_parser("init-models", help="write a model-routing template")
     p_initm.add_argument("--out", default="paratz.models.json")
     p_initm.add_argument("--force", action="store_true")
+    p_initm.add_argument(
+        "--model", default=None, help="model to use (default: the largest that fits this machine)"
+    )
     p_initm.set_defaults(func=_cmd_init_models)
 
     p_models = sub.add_parser("models", help="show which model each task role uses")
@@ -245,6 +587,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command is None:
+        return _cmd_welcome()
     return args.func(args)
 
 

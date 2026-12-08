@@ -10,6 +10,19 @@ Next up (Phase 6, v0.4): full guardrails — command checker, impact levels, kil
 switch, and rate-limiting policy.
 
 ### Added
+- Onboarding. `paratz setup` is a guided, re-runnable first run (checks the
+  machine, offers a model that fits it, writes the rules of engagement; never
+  overwrites). `paratz doctor [--json]` checks the setup and names the next
+  step. `paratz` alone prints a welcome. The dashboard adds a first-visit guide,
+  a getting-started checklist derived from the files on disk, contextual tips,
+  and a "This machine" card; the CLI prints one rate-limited tip after a scan
+  (`PARATZ_NO_TIPS=1` to disable).
+- Host-sized models (`hostinfo`, `llm.sizing`): RAM / free memory / GPU memory
+  detection (stdlib only) and a model suggestion that never exceeds what the
+  machine can hold (CPU capped at 7B; offline below ~2 GB;
+  `PARATZ_MODEL_BUDGET_GB` to lower it). `init-models` uses it by default
+  (`--model` to choose), and `models`, `doctor` and `scan` warn when a
+  configured local model is too big.
 - `paratz serve`: a local, read-only web UI (standard library only) with a
   dashboard of past scans read from the output directories (`audit.jsonl`,
   `findings.sarif`) and a detail view per scan. Binds to 127.0.0.1 by default,
