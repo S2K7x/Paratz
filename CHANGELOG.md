@@ -9,6 +9,28 @@ All notable changes to this project are documented here. The format follows
 Next up (Phase 6, v0.4): full guardrails — command checker, impact levels, kill
 switch, and rate-limiting policy.
 
+### Security
+- Scope could be bypassed: redirects are now followed only to locations the
+  RoE authorizes; `denied_paths` matches a normalized path (percent-decoding,
+  `//`, `.`/`..`), and `/x/*` also denies `/x`; matching is case-insensitive
+  on every OS; allow-list host patterns are limited to an exact host or
+  `*.domain`; only `http`/`https` URLs are in scope.
+
+### Fixed
+- A network failure no longer crashes the CLI: the point is recorded, the
+  report and SARIF are still written, and `scan` exits **4** (incomplete).
+- Malformed RoE files give a clean error (exit 2) instead of a traceback.
+- RoE values are validated: `allow_destructive` must be a JSON boolean (the
+  string `"false"` used to mean true), `max_requests_per_second` must be a
+  finite number > 0 (0 used to disable rate limiting), CIDRs must be valid.
+- The unedited `init-roe` template (placeholder authorizer or example
+  accounts) is refused instead of scanning.
+- Testing one query parameter keeps the request's other parameters (they used
+  to be dropped, which could hide an injection), for SQLi, IDOR and XSS.
+- Output says "candidate endpoints … not fetched" instead of "mapped": the
+  mapper lists paths, it does not crawl yet.
+- CI checks formatting (`ruff format --check`, pinned ruff version).
+
 ## [0.3.0] - 2026-12-08
 
 Milestone v0.3 (see `docs/DEVELOPMENT-PLAN.md`): IDOR with A/B accounts, reflected

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -16,10 +17,18 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
+from paratz.browser.playwright_probe import _with_params
 from paratz.cli import main
-from paratz.coordinator import Coordinator
-from paratz.http import HttpClient, HttpResponse, TransportError, UrllibHttpClient
-from paratz.roe import RulesOfEngagement
+from paratz.coordinator import Coordinator, idor_probes
+from paratz.http import (
+    HttpClient,
+    HttpResponse,
+    InProcessHttpClient,
+    TransportError,
+    UrllibHttpClient,
+)
+from paratz.report import to_markdown
+from paratz.roe import Account, RulesOfEngagement
 from paratz.scope import Scope, normalize_path
 
 
@@ -344,6 +353,140 @@ class TestNetworkErrors(unittest.TestCase):
             report = (out / "report.md").read_text(encoding="utf-8")
             self.assertIn("Errors (scan incomplete)", report)
             self.assertTrue((out / "findings.sarif").exists())
+
+
+def _roe(**extra) -> dict:
+    return {"authorized_by": "t", "scope": {"allowed_hosts": ["localhost"]}, **extra}
+
+
+class TestRoeValues(unittest.TestCase):
+    """Bugs 9-12: RoE values must mean what they say, or be refused."""
+
+    def test_allow_destructive_must_be_a_real_boolean(self):  # bug 9
+        for bad in ["false", "true", "no", 0, 1, None]:
+            with self.subTest(value=bad), self.assertRaises(ValueError):
+                RulesOfEngagement.from_dict(_roe(allow_destructive=bad))
+        self.assertFalse(RulesOfEngagement.from_dict(_roe()).allow_destructive)
+        self.assertTrue(RulesOfEngagement.from_dict(_roe(allow_destructive=True)).allow_destructive)
+
+    def test_allowed_hosts_string_is_refused(self):  # bug 10
+        with self.assertRaises(ValueError):
+            RulesOfEngagement.from_dict(
+                {"authorized_by": "t", "scope": {"allowed_hosts": "127.0.0.1"}}
+            )
+
+    def test_rate_limit_must_be_positive_finite_number(self):  # bug 11
+        for bad in [0, -1, -0.5, "fast", "2", True, None, float("inf"), float("nan")]:
+            with self.subTest(value=bad), self.assertRaises(ValueError):
+                RulesOfEngagement.from_dict(_roe(max_requests_per_second=bad))
+        roe = RulesOfEngagement.from_dict(_roe(max_requests_per_second=0.5))
+        self.assertEqual(roe.max_requests_per_second, 0.5)
+
+    def test_invalid_cidr_is_refused(self):  # bug 12
+        for bad in ["not-a-cidr", "10.0.0.0/33", "300.1.1.1/8"]:
+            with self.subTest(cidr=bad), self.assertRaises(ValueError):
+                RulesOfEngagement.from_dict(
+                    {"authorized_by": "t", "scope": {"allowed_cidrs": [bad]}}
+                )
+        RulesOfEngagement.from_dict(
+            {"authorized_by": "t", "scope": {"allowed_cidrs": ["10.0.0.1/24"]}}
+        )
+
+
+class TestTemplatePlaceholders(unittest.TestCase):
+    """Bug 14: an unedited template is not an authorization."""
+
+    def test_placeholder_anywhere_is_refused(self):
+        for data in [
+            {**_roe(), "authorized_by": "REPLACE WITH THE NAME OF WHOEVER AUTHORIZED"},
+            _roe(accounts=[{"name": "a", "headers": {"Cookie": "s=REPLACE-WITH-SESSION"}}]),
+            _roe(accounts=[{"name": "a", "owned_object_ids": ["replace-with-an-id"]}]),
+        ]:
+            with self.subTest(data=data), self.assertRaises(ValueError):
+                RulesOfEngagement.from_dict(data)
+
+    def test_real_values_are_accepted(self):
+        roe = RulesOfEngagement.from_dict(
+            _roe(
+                accounts=[{"name": "a", "headers": {"Cookie": "s=abc"}, "owned_object_ids": ["7"]}]
+            )
+        )
+        self.assertEqual(roe.accounts[0].owned_object_ids, ["7"])
+
+
+def _needs_both_params_app():
+    """/lookup answers only with a valid ``token``; ``id`` is injectable.
+
+    Before bug 13 was fixed, testing ``id`` dropped ``token`` from the request,
+    every response was the same 403, and the injection went unnoticed.
+    """
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE items (id INTEGER, name TEXT)")
+    conn.executemany("INSERT INTO items VALUES (?, ?)", [(1, "widget"), (2, "gadget")])
+
+    def app(method, path, query, headers):
+        if path != "/lookup":
+            return 404, "not found"
+        if query.get("token") != "ok":
+            return 403, "forbidden"
+        try:
+            rows = conn.execute(
+                f"SELECT name FROM items WHERE id = {query.get('id', '1')}"
+            ).fetchall()
+        except sqlite3.Error:
+            return 500, "error"
+        return 200, "<ul>" + "".join(f"<li>{r[0]}</li>" for r in rows) + "</ul>"
+
+    return app
+
+
+class TestSiblingParamsKept(unittest.TestCase):
+    """Bug 13: testing one parameter must keep the request's other parameters."""
+
+    def test_injection_found_when_other_param_is_required(self):
+        roe = RulesOfEngagement.from_dict(_roe())
+        with tempfile.TemporaryDirectory() as d:
+            coord = Coordinator(
+                roe=roe,
+                audit_path=os.path.join(d, "a.jsonl"),
+                http=InProcessHttpClient(_needs_both_params_app()),
+            )
+            result = coord.scan("http://localhost/lookup?token=ok&id=1")
+        found = [f for f in result.findings if f.is_reportable]
+        self.assertEqual(len(found), 1)
+        self.assertIn("'id'", found[0].title)
+
+    def test_idor_extra_param_keeps_existing_query(self):
+        accounts = [
+            Account("a", owned_object_ids=["1"]),
+            Account("b", owned_object_ids=["2"]),
+        ]
+        probes = idor_probes("http://localhost/doc?token=ok", accounts, extra_params=["id"])
+        id_probes = [p for p in probes if p.param == "id"]
+        self.assertTrue(id_probes)
+        self.assertTrue(all(p.url == "http://localhost/doc?token=ok" for p in id_probes))
+
+    def test_browser_url_merges_params(self):
+        url = _with_params("http://localhost/x?token=ok&q=old", {"q": "<p>"})
+        query = dict(parse_qsl(urlsplit(url).query))
+        self.assertEqual(query, {"token": "ok", "q": "<p>"})
+
+
+class TestCandidateEndpointWording(unittest.TestCase):
+    """Bug 15: the report must not claim endpoints were mapped/fetched."""
+
+    def test_report_says_listed_not_fetched(self):
+        roe = RulesOfEngagement.from_dict(_roe())
+        with tempfile.TemporaryDirectory() as d:
+            coord = Coordinator(
+                roe=roe,
+                audit_path=os.path.join(d, "a.jsonl"),
+                http=InProcessHttpClient(lambda m, p, q, h: (200, "ok")),
+            )
+            report = to_markdown(coord.scan("http://localhost/"))
+        self.assertIn("Candidate endpoints", report)
+        self.assertIn("not fetched", report)
+        self.assertNotIn("Mapped endpoints", report)
 
 
 if __name__ == "__main__":

@@ -11,6 +11,11 @@ class TestCli(unittest.TestCase):
     def _roe(self, d: Path) -> Path:
         p = d / "roe.json"
         write_template(p)  # template allows localhost
+        # Fill in the template, as an operator must before scanning.
+        data = json.loads(p.read_text())
+        data["authorized_by"] = "test-suite"
+        data.pop("accounts", None)
+        p.write_text(json.dumps(data))
         return p
 
     def test_version(self):
@@ -48,9 +53,29 @@ class TestCli(unittest.TestCase):
             )
             self.assertEqual(code, 3)  # refused, out of scope
 
+    def test_scan_refuses_unedited_template(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            roe = d / "roe.json"
+            write_template(roe)
+            code = main(
+                [
+                    "scan",
+                    "--target",
+                    "http://localhost/",
+                    "--roe",
+                    str(roe),
+                    "--out-dir",
+                    str(d / "out"),
+                ]
+            )
+            self.assertEqual(code, 2)
+
     def test_scan_missing_roe(self):
         with tempfile.TemporaryDirectory() as d:
-            code = main(["scan", "--target", "http://localhost/", "--roe", str(Path(d) / "nope.json")])
+            code = main(
+                ["scan", "--target", "http://localhost/", "--roe", str(Path(d) / "nope.json")]
+            )
             self.assertEqual(code, 2)
 
 

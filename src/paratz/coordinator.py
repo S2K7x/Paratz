@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from .agents.base import AgentContext
 from .agents.idor import IdorAgent, IdorProbe
@@ -60,6 +60,20 @@ class RunResult:
         return sev.value if sev else "none"
 
 
+def _url_without(target: str, param: str) -> str:
+    """``target`` with ``param`` removed from its query, other parameters kept.
+
+    Each point is tested with the page's *other* parameters still present, so
+    the baseline is the real request (an app that needs ``name`` to answer
+    sensibly still gets it while ``id`` is being tested). The HTTP clients merge
+    the tested parameter into this query.
+    """
+    parts = urlsplit(target)
+    pairs = parse_qsl(parts.query, keep_blank_values=True)
+    others = [(n, v) for n, v in pairs if n != param]
+    return parts._replace(query=urlencode(others), fragment="").geturl()
+
+
 def injection_points(target: str) -> list[InjectionPoint]:
     """Candidate injection points derived from the target URL's query string.
 
@@ -69,8 +83,10 @@ def injection_points(target: str) -> list[InjectionPoint]:
     """
     parts = urlsplit(target)
     pairs = parse_qsl(parts.query, keep_blank_values=True)
-    base = parts._replace(query="").geturl()
-    return [InjectionPoint(url=base, param=name, value=value) for name, value in pairs]
+    return [
+        InjectionPoint(url=_url_without(target, name), param=name, value=value)
+        for name, value in pairs
+    ]
 
 
 def idor_probes(
@@ -91,12 +107,10 @@ def idor_probes(
         return []
     points = injection_points(target)
     if extra_params:
-        parts = urlsplit(target)
-        base = parts._replace(query="").geturl()
         existing = {p.param for p in points}
         for name in extra_params:
             if name not in existing:
-                points.append(InjectionPoint(url=base, param=name, value=""))
+                points.append(InjectionPoint(url=_url_without(target, name), param=name, value=""))
                 existing.add(name)
     probes: list[IdorProbe] = []
     for point in points:

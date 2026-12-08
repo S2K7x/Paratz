@@ -27,7 +27,15 @@ def to_markdown(result: RunResult) -> str:
         ]
         return "\n".join(lines)
 
-    lines += ["## Mapped endpoints (in scope)", ""]
+    lines += [
+        "## Candidate endpoints (in scope)",
+        "",
+        (
+            "Conventional and model-suggested paths that passed the scope check. "
+            "They were listed, not fetched: Paratz does not crawl yet."
+        ),
+        "",
+    ]
     if result.endpoints:
         lines += [f"- `{e}`" for e in result.endpoints]
     else:

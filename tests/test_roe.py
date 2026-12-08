@@ -24,12 +24,19 @@ class TestRoE(unittest.TestCase):
         self.assertFalse(roe.allow_destructive)
 
     def test_template_roundtrip_is_invalid_until_edited(self):
-        # The template names a placeholder authorizer; it is still structurally
-        # loadable, which lets `scan` run against a local test box after editing.
+        # The unedited template carries placeholders (who authorized the test,
+        # example account credentials); it must be refused until filled in.
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "roe.json"
             write_template(p)
             data = json.loads(p.read_text())
+            with self.assertRaises(ValueError) as cm:
+                RulesOfEngagement.from_dict(data)
+            self.assertIn("placeholder", str(cm.exception))
+
+            # Once edited (authorizer named, example accounts removed) it loads.
+            data["authorized_by"] = "Jane Doe, owner of the lab"
+            data.pop("accounts", None)
             roe = RulesOfEngagement.from_dict(data)
             self.assertTrue(roe.scope.is_authorized("http://localhost/"))
 

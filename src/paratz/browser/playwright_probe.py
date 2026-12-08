@@ -14,7 +14,7 @@ completes — it simply cannot prove XSS without a browser.
 from __future__ import annotations
 
 import os
-from urllib.parse import urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from .base import BrowserProbe, BrowserResult
 
@@ -26,9 +26,11 @@ window.__paratz_mark = function (m) { window.__paratz_fired.push(String(m)); };
 
 
 def _with_params(url: str, params: dict[str, str]) -> str:
+    """Merge ``params`` into the URL's existing query (keeps the other params)."""
     parts = urlsplit(url)
-    query = urlencode(params)
-    return urlunsplit((parts.scheme, parts.netloc, parts.path, query, parts.fragment))
+    query = dict(parse_qsl(parts.query, keep_blank_values=True))
+    query.update(params)
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
 
 
 class PlaywrightBrowserProbe(BrowserProbe):

@@ -60,7 +60,10 @@ class TestInjectionPoints(unittest.TestCase):
     def test_derives_points_from_query_string(self):
         pts = injection_points("http://localhost/item?id=1&sort=name")
         self.assertEqual(len(pts), 2)
-        self.assertEqual(pts[0], InjectionPoint("http://localhost/item", "id", "1"))
+        # Each point keeps the page's other parameters (only the tested one is
+        # removed; the client merges the payload back in).
+        self.assertEqual(pts[0], InjectionPoint("http://localhost/item?sort=name", "id", "1"))
+        self.assertEqual(pts[1], InjectionPoint("http://localhost/item?id=1", "sort", "name"))
 
     def test_no_params_means_no_points(self):
         self.assertEqual(injection_points("http://localhost/item"), [])
@@ -121,9 +124,7 @@ class TestCoordinatorEndToEnd(unittest.TestCase):
                 "consensus_runs": 3,
             }
         )
-        coord = Coordinator(
-            roe=roe, audit_path=self.audit, http=InProcessHttpClient(make_app())
-        )
+        coord = Coordinator(roe=roe, audit_path=self.audit, http=InProcessHttpClient(make_app()))
         result = coord.scan("http://localhost/item?id=1")
         reportable = [f for f in result.findings if f.is_reportable]
         self.assertEqual(len(reportable), 1)
@@ -148,9 +149,7 @@ class TestSqliAgentGuards(unittest.TestCase):
                 http=None,
             )
             with self.assertRaises(ValueError):
-                SqliAgent().run_point(
-                    ctx, InjectionPoint("http://localhost/item", "id", "1")
-                )
+                SqliAgent().run_point(ctx, InjectionPoint("http://localhost/item", "id", "1"))
         finally:
             tmp.cleanup()
 

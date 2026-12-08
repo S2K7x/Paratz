@@ -9,11 +9,51 @@ test, the scope, the impact level, and the testing window.
 from __future__ import annotations
 
 import enum
+import ipaddress
 import json
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from .scope import Scope, validate_allowed_host_pattern
+
+# Markers left in the `init-roe` template. A RoE that still contains one has not
+# been filled in, so it does not record a real authorization and is refused.
+PLACEHOLDER_MARKERS = ("REPLACE WITH", "REPLACE-WITH")
+
+
+def _has_placeholder(value: str) -> bool:
+    return any(marker in value.upper() for marker in PLACEHOLDER_MARKERS)
+
+
+def _strict_bool(data: dict, key: str, default: bool) -> bool:
+    """A JSON boolean only: the string "false" must not silently become True."""
+    value = data.get(key, default)
+    if not isinstance(value, bool):
+        raise ValueError(f"'{key}' must be true or false (a JSON boolean), got {value!r}")  # noqa: TRY004
+    return value
+
+
+def _rate_limit(data: dict) -> float:
+    """Requests per second: a finite number > 0 (0 or less would disable it)."""
+    value = data.get("max_requests_per_second", 2.0)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"'max_requests_per_second' must be a number, got {value!r}")  # noqa: TRY004
+    value = float(value)
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError(
+            f"'max_requests_per_second' must be greater than 0, got {value!r} "
+            "(0 or a negative value would remove the rate limit)"
+        )
+    return value
+
+
+def _validate_cidrs(cidrs: list[str]) -> None:
+    for cidr in cidrs:
+        try:
+            ipaddress.ip_network(cidr, strict=False)
+        except ValueError as exc:
+            raise ValueError(f"invalid CIDR in 'scope.allowed_cidrs': {cidr!r} ({exc})") from exc
 
 
 def _consensus_runs(data: dict) -> int:
@@ -148,16 +188,36 @@ class RulesOfEngagement:
             error = validate_allowed_host_pattern(pattern)
             if error:
                 raise ValueError(error)
-        return cls(
+        _validate_cidrs(scope.allowed_cidrs)
+        accounts = [Account.from_dict(a) for a in _account_list(data)]
+        roe = cls(
             authorized_by=authorized_by,
             scope=scope,
             impact_level=ImpactLevel(data.get("impact_level", "moderate")),
-            allow_destructive=bool(data.get("allow_destructive", False)),
-            max_requests_per_second=float(data.get("max_requests_per_second", 2.0)),
+            allow_destructive=_strict_bool(data, "allow_destructive", False),
+            max_requests_per_second=_rate_limit(data),
             consensus_runs=_consensus_runs(data),
-            accounts=[Account.from_dict(a) for a in _account_list(data)],
+            accounts=accounts,
             notes=str(data.get("notes", "")),
         )
+        roe._refuse_placeholders()
+        return roe
+
+    def _refuse_placeholders(self) -> None:
+        """Refuse a RoE that still carries the `init-roe` template placeholders."""
+        fields = [("authorized_by", self.authorized_by)]
+        for account in self.accounts:
+            fields += [(f"accounts[{account.name}].headers", v) for v in account.headers.values()]
+            fields += [
+                (f"accounts[{account.name}].owned_object_ids", v) for v in account.owned_object_ids
+            ]
+        unfilled = [name for name, value in fields if _has_placeholder(value)]
+        if unfilled:
+            raise ValueError(
+                "rules of engagement still contain template placeholders in "
+                f"{', '.join(unfilled)}; edit the file (or remove the example "
+                "accounts) before scanning"
+            )
 
     @classmethod
     def load(cls, path: str | Path) -> RulesOfEngagement:
