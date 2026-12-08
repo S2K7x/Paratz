@@ -73,9 +73,7 @@ def make_app():
         if path == "/safe":
             raw = query.get("id", "1")
             # SAFE: parameterized. The value is data, never code.
-            rows = conn.execute(
-                "SELECT name FROM items WHERE id = ?", (raw,)
-            ).fetchall()
+            rows = conn.execute("SELECT name FROM items WHERE id = ?", (raw,)).fetchall()
             return 200, _render([r[0] for r in rows])
 
         if path == "/static":

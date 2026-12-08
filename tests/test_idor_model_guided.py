@@ -143,7 +143,9 @@ class TestCoordinatorModelGuidedIdor(unittest.TestCase):
             }
         )
         Coordinator(
-            roe=roe, audit_path=self.audit, provider=provider,
+            roe=roe,
+            audit_path=self.audit,
+            provider=provider,
             http=InProcessHttpClient(make_app()),
         ).scan("http://localhost/profile")
         # With fewer than two accounts, IDOR won't run, so the model isn't asked.

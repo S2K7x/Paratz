@@ -44,7 +44,7 @@ class TestShapeParsing(unittest.TestCase):
         self.assertEqual(shapes[0]["boundary"], "'")
 
     def test_json_in_prose_and_fences(self) -> None:
-        reply = "Sure! Here you go:\n```json\n[{\"boundary\": \"\\\"\"}]\n```\nDone."
+        reply = 'Sure! Here you go:\n```json\n[{"boundary": "\\""}]\n```\nDone.'
         shapes = _parse_shapes(reply)
         self.assertEqual(shapes, [{"boundary": '"'}])
 

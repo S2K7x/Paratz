@@ -43,7 +43,7 @@ _SQL_ERROR_SIGNATURES = (
     "ora-0",
     "you have an error in your sql",
     "unclosed quotation mark",
-    "near \"",
+    'near "',
 )
 
 
@@ -69,9 +69,7 @@ def _contexts(value: str) -> list[_Context]:
     ]
 
 
-def build_context(
-    value: str, boundary: str, terminator: str, name: str = ""
-) -> _Context | None:
+def build_context(value: str, boundary: str, terminator: str, name: str = "") -> _Context | None:
     """Build one boolean-differential context from a (boundary, terminator) shape.
 
     Returns ``None`` if the shape is not in the whitelist or cannot form a

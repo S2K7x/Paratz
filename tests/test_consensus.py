@@ -63,9 +63,7 @@ class TestRunWithConsensus(unittest.TestCase):
         self.assertEqual(out[0].occurrences, 1)
 
     def test_unanimous_agreement_kept_with_full_confidence(self):
-        out = run_with_consensus(
-            lambda: [_finding("sqli:a")], ConsensusPolicy(runs=3)
-        )
+        out = run_with_consensus(lambda: [_finding("sqli:a")], ConsensusPolicy(runs=3))
         self.assertEqual(len(out), 1)
         self.assertEqual(out[0].occurrences, 3)
         self.assertAlmostEqual(out[0].confidence, 1.0)
@@ -74,8 +72,8 @@ class TestRunWithConsensus(unittest.TestCase):
         seq = iter(
             [
                 [_finding("sqli:a")],  # run 1: present
-                [],                    # run 2: absent (flaky target)
-                [],                    # run 3: absent
+                [],  # run 2: absent (flaky target)
+                [],  # run 3: absent
             ]
         )
         out = run_with_consensus(lambda: next(seq), ConsensusPolicy(runs=3))

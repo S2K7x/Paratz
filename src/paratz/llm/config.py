@@ -139,11 +139,11 @@ def _config_from_env(env: dict[str, str]) -> dict | None:
 
     default = spec(env.get("PARATZ_MODEL"))
     roles: dict[str, dict] = {}
-    if (m := env.get("PARATZ_COORDINATOR_MODEL")):
+    if m := env.get("PARATZ_COORDINATOR_MODEL"):
         roles[Role.COORDINATOR] = spec(m)
-    if (m := env.get("PARATZ_WORKER_MODEL")):
+    if m := env.get("PARATZ_WORKER_MODEL"):
         roles[Role.WORKER] = spec(m)
-    if (m := env.get("PARATZ_CODE_MODEL")):
+    if m := env.get("PARATZ_CODE_MODEL"):
         roles[Role.CODE] = spec(m)
 
     if default is None and not roles:

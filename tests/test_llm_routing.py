@@ -124,9 +124,7 @@ class TestBuildProvider(unittest.TestCase):
                 )
             )
             # An env var is ignored when a file is given explicitly.
-            provider = build_provider(
-                models_path=path, env={"PARATZ_MODEL": "ollama/ignored"}
-            )
+            provider = build_provider(models_path=path, env={"PARATZ_MODEL": "ollama/ignored"})
             self.assertIsInstance(provider, RoutingProvider)
             self.assertIsInstance(provider.provider_for(Role.COORDINATOR), LiteLLMProvider)
             self.assertIsInstance(provider.provider_for(Role.CODE), StubProvider)

@@ -58,7 +58,10 @@ class TestXssValidator(unittest.TestCase):
 
     def test_confirms_attribute_breakout(self):
         r = self.v.validate(
-            self.browser, "http://localhost/attr", "q", "x",
+            self.browser,
+            "http://localhost/attr",
+            "q",
+            "x",
             contexts=[context_by_name("attr-break-dq")],
         )
         self.assertTrue(r.confirmed)
@@ -129,9 +132,12 @@ class TestXssAgentModelGuided(unittest.TestCase):
 
     def test_impact_off_skips(self):
         ctx = AgentContext(
-            roe=_roe("off"), provider=StubProvider(""), sandbox=NoopSandbox(),
+            roe=_roe("off"),
+            provider=StubProvider(""),
+            sandbox=NoopSandbox(),
             audit=AuditLog(os.path.join(self.dir, "a.jsonl")),
-            http=InProcessHttpClient(make_app()), browser=self.browser,
+            http=InProcessHttpClient(make_app()),
+            browser=self.browser,
         )
         findings = XssAgent().run_point(ctx, XssPoint("http://localhost/echo", "q", "x"))
         self.assertEqual(findings, [])
@@ -157,8 +163,11 @@ class TestCoordinatorXssEndToEnd(unittest.TestCase):
 
     def _coord(self, browser):
         return Coordinator(
-            roe=_roe(), audit_path=self.audit, provider=StubProvider(""),
-            http=InProcessHttpClient(make_app()), browser=browser,
+            roe=_roe(),
+            audit_path=self.audit,
+            provider=StubProvider(""),
+            http=InProcessHttpClient(make_app()),
+            browser=browser,
         )
 
     def test_vulnerable_target_yields_proven_xss(self):

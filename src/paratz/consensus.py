@@ -117,9 +117,7 @@ def run_with_consensus(
     kept: list[Finding] = []
     for sig, count in agreements.items():
         if count >= threshold:
-            kept.append(
-                _merge(by_sig[sig], occurrences=count, confidence=count / policy.runs)
-            )
+            kept.append(_merge(by_sig[sig], occurrences=count, confidence=count / policy.runs))
     return kept
 
 

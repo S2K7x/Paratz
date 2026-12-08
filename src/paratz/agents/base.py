@@ -25,9 +25,7 @@ class AgentContext:
     def authorize(self, url: str) -> bool:
         """Scope check + audit. Agents MUST call this before touching a target."""
         decision = self.roe.scope.authorize(url)
-        self.audit.record(
-            "authorize", url=url, allowed=decision.allowed, reason=decision.reason
-        )
+        self.audit.record("authorize", url=url, allowed=decision.allowed, reason=decision.reason)
         return decision.allowed
 
     def ask(self, messages: list[Message], *, role: str = Role.DEFAULT) -> str:
