@@ -3,6 +3,7 @@
     paratz version
     paratz init-roe [--out paratz.roe.json]
     paratz scan --target URL --roe paratz.roe.json [--out-dir OUT]
+    paratz serve [--runs-dir DIR] [--port 8787]   (local read-only web UI)
 
 The scan exit code is non-zero when a proven finding at or above the severity
 gate exists (so it can fail a CI job); it is also non-zero when the target is
@@ -140,6 +141,43 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_serve(args: argparse.Namespace) -> int:
+    """Start the local, read-only web UI over the scan output directories."""
+    from .web.server import LOOPBACK_NAMES, make_server
+
+    runs_dir = Path(args.runs_dir)
+    if not runs_dir.is_dir():
+        print(f"runs directory not found: {runs_dir}", file=sys.stderr)
+        print("Scan first (paratz scan ... --out-dir DIR) or pass --runs-dir.", file=sys.stderr)
+        return 2
+    if args.host not in LOOPBACK_NAMES:
+        print(
+            f"WARNING: serving on {args.host}, not only this machine. Scan results "
+            "describe a target's vulnerabilities and the UI has no login: anyone "
+            "who can reach this address can read them.",
+            file=sys.stderr,
+        )
+    try:
+        server = make_server(runs_dir, host=args.host, port=args.port, extra_hosts=args.allow_host)
+    except OSError as exc:
+        print(f"could not start the UI on {args.host}:{args.port}: {exc}", file=sys.stderr)
+        return 2
+    host, port = server.server_address[:2]
+    shown = f"[{host}]" if ":" in host else host
+    if host in ("0.0.0.0", "::"):
+        shown = "127.0.0.1"
+    print(f"Paratz UI (read-only) on http://{shown}:{port}/")
+    print(f"  reading scans from: {runs_dir.resolve()}")
+    print("  press Ctrl+C to stop")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nstopped")
+    finally:
+        server.server_close()
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="paratz", description="AI penetration testing tool")
     parser.add_argument("--version", action="version", version=f"paratz {__version__}")
@@ -182,6 +220,25 @@ def build_parser() -> argparse.ArgumentParser:
         help="exit non-zero if a proven finding reaches this severity",
     )
     p_scan.set_defaults(func=_cmd_scan)
+
+    p_serve = sub.add_parser("serve", help="start the local read-only web UI")
+    p_serve.add_argument(
+        "--runs-dir",
+        default="paratz-out",
+        help="scan output directory to read (and its sub-directories)",
+    )
+    p_serve.add_argument(
+        "--host", default="127.0.0.1", help="address to bind (default: this machine only)"
+    )
+    p_serve.add_argument("--port", type=int, default=8787)
+    p_serve.add_argument(
+        "--allow-host",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="extra Host name the UI may be reached by (repeatable)",
+    )
+    p_serve.set_defaults(func=_cmd_serve)
     return parser
 
 

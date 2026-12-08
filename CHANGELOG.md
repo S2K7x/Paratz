@@ -9,6 +9,13 @@ All notable changes to this project are documented here. The format follows
 Next up (Phase 6, v0.4): full guardrails — command checker, impact levels, kill
 switch, and rate-limiting policy.
 
+### Added
+- `paratz serve`: a local, read-only web UI (standard library only) with a
+  dashboard of past scans read from the output directories (`audit.jsonl`,
+  `findings.sarif`) and a detail view per scan. Binds to 127.0.0.1 by default,
+  checks the `Host` header (DNS-rebinding defence), serves a fixed set of files
+  with a strict Content-Security-Policy, and loads nothing from the internet.
+
 ### Security
 - Scope could be bypassed: redirects are now followed only to locations the
   RoE authorizes; `denied_paths` matches a normalized path (percent-decoding,

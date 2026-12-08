@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Paratz</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+  <div class="hud tl" aria-hidden="true"><span><b>PARATZ</b></span><span class="sub">AI PENTESTER<br>PROVE BEFORE REPORT</span></div>
+  <div class="hud tr" aria-hidden="true">LOCAL · SELF-HOSTED</div>
+  <div class="hud bl" id="marker" aria-hidden="true">DASHBOARD</div>
+
+  <div class="wrap">
+  <div class="frame">
+    <aside class="side">
+      <div class="brand">
+        <svg width="26" height="26" viewBox="0 0 26 26" fill="none" aria-hidden="true"><rect x="1" y="1" width="12" height="12" stroke="#f2f0ea" stroke-width="1.6"/><rect x="11" y="11" width="13" height="13" fill="#f2f0ea"/></svg>
+        <span class="wm">PARATZ</span>
+      </div>
+      <nav class="nav" aria-label="Sections">
+        <button type="button" class="on" data-screen="dash" aria-current="page"><span class="no">01</span> Dashboard</button>
+        <button type="button" disabled title="Coming in a later version"><span class="no">02</span> New scan <span class="soon">SOON</span></button>
+        <button type="button" disabled title="Coming in a later version"><span class="no">03</span> Threat model <span class="soon">SOON</span></button>
+        <button type="button" disabled title="Coming in a later version"><span class="no">04</span> Live run <span class="soon">SOON</span></button>
+      </nav>
+      <div class="foot">AGPL-3.0<br><span id="version">PARATZ</span><br>READ-ONLY VIEWER<br>NO CLOUD · NO TELEMETRY</div>
+    </aside>
+
+    <main class="content">
+      <!-- 01 · DASHBOARD -->
+      <section class="screen" id="dash">
+        <div class="eyebrow">01 — Overview</div>
+        <h1>Prove before you report.</h1>
+        <p class="lede">Paratz reports only what it has exploited. Every finding below was confirmed by a deterministic validator — nothing here is a guess.</p>
+        <div class="chips" aria-label="Pipeline">
+          <span class="chip"><span class="no">01</span> Map</span>
+          <span class="chip"><span class="no">02</span> Attack</span>
+          <span class="chip"><span class="no">03</span> Prove</span>
+          <span class="chip"><span class="no">04</span> Report</span>
+        </div>
+        <div class="stats">
+          <div class="stat"><div class="n g" id="stat-proven">–</div><div class="l">Proven findings</div></div>
+          <div class="stat"><div class="n" id="stat-scans">–</div><div class="l">Scans run</div></div>
+          <div class="stat"><div class="n" id="stat-incomplete">–</div><div class="l">Incomplete scans</div></div>
+        </div>
+        <div class="block xc">
+          <h2>Recent scans <span class="tag">NEWEST FIRST</span></h2>
+          <div class="table-wrap" id="runs-table" hidden>
+            <table>
+              <thead><tr><th scope="col">Target</th><th scope="col">When</th><th scope="col">Proven</th><th scope="col">Tested</th><th scope="col">Time</th><th scope="col">Model</th><th scope="col">Status</th></tr></thead>
+              <tbody id="runs-body"></tbody>
+            </table>
+          </div>
+          <div class="empty" id="runs-empty" hidden>
+            <p>No scans found in <span class="mono" id="runs-root"></span>.</p>
+            <p>Run a scan against a target you are authorized to test, then refresh:</p>
+            <pre>paratz init-roe
+paratz scan --target URL --roe paratz.roe.json --out-dir paratz-out/my-scan</pre>
+          </div>
+        </div>
+        <div class="row spread">
+          <p class="status-line" id="status" role="status">Loading…</p>
+          <button type="button" class="btn ghost sm" id="refresh">↻ Refresh</button>
+        </div>
+        <p class="note">A run with 0 proven findings is a real result, not a failure. An incomplete run is not a clean bill of health: some points could not be tested.</p>
+      </section>
+
+      <!-- RUN DETAIL -->
+      <section class="screen" id="run" hidden>
+        <button type="button" class="back" id="back"><span aria-hidden="true">←</span> ALL SCANS</button>
+        <div class="eyebrow">Scan detail</div>
+        <div class="row spread">
+          <h1>Scan<br><span class="mono" id="run-target"></span></h1>
+          <span id="run-status"></span>
+        </div>
+        <div class="kv" id="run-kv"></div>
+        <div class="warn" id="run-warn" hidden></div>
+        <div class="block xc" id="run-findings-block">
+          <h2 class="g" id="run-findings-title">Proven findings</h2>
+          <div id="run-findings"></div>
+        </div>
+        <p class="note" id="run-note"></p>
+      </section>
+    </main>
+  </div>
+  </div>
+</body>
+</html>
