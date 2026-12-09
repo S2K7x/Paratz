@@ -23,6 +23,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from .agents.base import AgentContext
+from .agents.crawler import CrawlerAgent
 from .agents.idor import IdorAgent, IdorProbe
 from .agents.mapper import MapperAgent
 from .agents.sqli import InjectionPoint, SqliAgent
@@ -62,6 +63,10 @@ class RunResult:
     exploitation: bool = True
     # Test ids left out of the reviewed plan (they did not run).
     not_selected: list[str] = field(default_factory=list)
+    # Discovery (v0.4): URLs the crawler reached and forms it found. Empty when
+    # crawling is off (the surface is then just the target).
+    crawled_urls: list[str] = field(default_factory=list)
+    forms_discovered: int = 0
 
     @property
     def highest_severity(self) -> str:
@@ -95,9 +100,9 @@ def test_id(
 def injection_points(target: str) -> list[InjectionPoint]:
     """Candidate injection points derived from the target URL's query string.
 
-    v0.2 tests the parameters present on the target URL itself. Crawling and
-    form discovery to find more parameters land in a later version (consistent
-    with the mapper, which does not yet crawl).
+    Tests the parameters present on this URL. The coordinator builds the full
+    set from every URL in the discovered surface (see ``points_from_urls``);
+    with crawling off that surface is just the target, so behaviour is unchanged.
     """
     parts = urlsplit(target)
     pairs = parse_qsl(parts.query, keep_blank_values=True)
@@ -105,6 +110,32 @@ def injection_points(target: str) -> list[InjectionPoint]:
         InjectionPoint(url=_url_without(target, name), param=name, value=value)
         for name, value in pairs
     ]
+
+
+def _with_params(url: str, params: dict[str, str]) -> str:
+    """``url`` with ``params`` merged into its query (blank values kept)."""
+    parts = urlsplit(url)
+    pairs = dict(parse_qsl(parts.query, keep_blank_values=True))
+    pairs.update(params)
+    return parts._replace(query=urlencode(pairs), fragment="").geturl()
+
+
+def points_from_urls(urls: list[str]) -> list[InjectionPoint]:
+    """Injection points across a set of URLs, de-duplicated by (url, param).
+
+    The same parameter reached through two different seed values (``/item?id=1``
+    and ``/item?id=2``) is one test, not two, so it is kept once. Order is the
+    first-seen order, keeping the target's own points first.
+    """
+    seen: set[tuple[str, str]] = set()
+    points: list[InjectionPoint] = []
+    for url in urls:
+        for point in injection_points(url):
+            key = (point.url, point.param)
+            if key not in seen:
+                seen.add(key)
+                points.append(point)
+    return points
 
 
 def idor_probes(
@@ -299,7 +330,32 @@ class Coordinator:
         def approved(tid: str) -> bool:
             return self.approved is None or tid in self.approved
 
-        all_points = injection_points(target)
+        # Discovery (v0.4): optionally walk the target to find more surface.
+        # The target is always first; the crawler adds in-scope linked URLs and
+        # GET-form submissions, each scope-checked. POST/JSON form bodies are
+        # recorded for the next slice. Off by default -> surface is the target
+        # alone and the rest of the scan is unchanged.
+        crawled_urls: list[str] = []
+        forms_discovered = 0
+        surface_urls = [target]
+        if self.roe.crawl:
+            seeds = [target, *mapped["endpoints"]]
+            crawl = CrawlerAgent().crawl(
+                ctx,
+                seeds,
+                max_pages=self.roe.crawl_max_pages,
+                max_depth=self.roe.crawl_max_depth,
+            )
+            crawled_urls = crawl.urls
+            forms_discovered = len(crawl.forms)
+            for url in crawl.urls:
+                if url not in surface_urls:
+                    surface_urls.append(url)
+            for form in crawl.forms:
+                if form.method == "GET" and form.fields:
+                    surface_urls.append(_with_params(form.action, form.fields))
+
+        all_points = points_from_urls(surface_urls)
         not_selected: list[str] = []
         if self.approved is not None:
             # Only tests the user could select count as left out: without a
@@ -496,4 +552,6 @@ class Coordinator:
             stopped=was_stopped,
             exploitation=exploitation,
             not_selected=not_selected,
+            crawled_urls=crawled_urls,
+            forms_discovered=forms_discovered,
         )

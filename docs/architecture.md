@@ -48,7 +48,9 @@ Rationale and sources are in `research/03-architecture-and-techniques.md` and
   merge findings a deterministic validator already proved.
 - **Worker agents** (`agents/`): short-lived, single objective, fresh context,
   retired after the mission — so bad assumptions don't accumulate (XBOW).
-  `MapperAgent` (surface), `SqliAgent` (one injection point).
+  `MapperAgent` (conventional paths), `CrawlerAgent` (walks the site for linked
+  URLs and forms — opt-in via the RoE `crawl` flag, bounded, scope-checked
+  before every fetch), `SqliAgent` (one injection point).
 - **HTTP client** (`http.py`): the tool workers use to reach a target. The live
   client tags its traffic and honours the RoE rate limit; an in-process client
   lets the suite drive a worker against a fixture with no sockets.
