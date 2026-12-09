@@ -6,10 +6,29 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-Next up: a baseline scan of Juice Shop and crAPI, then Phase 6 v0.4 — discovery
-& sessions (crawler, request bodies as inputs, scripted login). See D9.
+Phase 6 v0.4 — discovery & sessions — is in progress. Next up for it: request
+bodies (form + JSON) and path segments as test inputs, then scripted login per
+account with session refresh, then JS routes / captured XHR via the headless
+browser. See D9.
 
 ### Added
+- **Crawler (v0.4 discovery, first slice).** A new `CrawlerAgent` walks the
+  authorized target over the scoped, rate-limited `HttpClient`, breadth-first
+  and bounded (max pages / depth / URLs / body size). Starting from the mapper's
+  endpoints and the target, it parses each page with the standard library and
+  extracts `<a href>` links (more URLs to visit and test) and `<form>` elements
+  (method, action, named fields). Every URL is run through the deny-by-default
+  scope check **before** it is fetched or enqueued, so a page can link off-site
+  but the crawl never follows. The coordinator now builds its injection-point
+  surface from every discovered URL that carries a query string plus each GET
+  form's fields (de-duplicated by url+param), so SQLi and XSS testing reach far
+  more of the app; POST/JSON form bodies are discovered and recorded for the
+  next slice. Opt-in via three rules-of-engagement keys — `crawl` (default
+  `false`), `crawl_max_pages`, `crawl_max_depth` — so a scan does exactly what
+  it did before unless crawling is enabled. Tested offline against a new
+  in-process linked-site fixture (`tests/fixtures/crawl_app.py`), including the
+  scope gate, depth/page limits, URL resolution, GET/POST form field discovery,
+  and that a larger surface never invents a finding on a safe app.
 - "Threat model" screen in `paratz serve` (`#/plan`), the consent surface
   between New scan and Live run: the plan of every test the scan would run
   (SQL injection and reflected XSS per query parameter, IDOR per parameter and

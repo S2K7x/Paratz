@@ -63,6 +63,14 @@ def _consensus_runs(data: dict) -> int:
     return max(1, int(value))
 
 
+def _positive_int(data: dict, key: str, default: int) -> int:
+    """A bounded positive integer (crawl limits); 1 at minimum."""
+    value = data.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"'{key}' must be an integer, got {value!r}")  # noqa: TRY004
+    return max(1, int(value))
+
+
 def _account_list(data: dict) -> list:
     accounts = data.get("accounts")
     if accounts is None:
@@ -149,6 +157,12 @@ class RulesOfEngagement:
     # How many times each detection is run for consensus (quorum = strict
     # majority). 1 (default) = single detection, no consensus overhead.
     consensus_runs: int = 1
+    # Discovery (v0.4): walk the target to find more of its surface. Off by
+    # default so a scan still does exactly what the operator saw before; when
+    # on, the crawler stays inside the authorized scope and within these caps.
+    crawl: bool = False
+    crawl_max_pages: int = 50
+    crawl_max_depth: int = 3
     accounts: list[Account] = field(default_factory=list)
     notes: str = ""
 
@@ -197,6 +211,9 @@ class RulesOfEngagement:
             allow_destructive=_strict_bool(data, "allow_destructive", False),
             max_requests_per_second=_rate_limit(data),
             consensus_runs=_consensus_runs(data),
+            crawl=_strict_bool(data, "crawl", False),
+            crawl_max_pages=_positive_int(data, "crawl_max_pages", 50),
+            crawl_max_depth=_positive_int(data, "crawl_max_depth", 3),
             accounts=accounts,
             notes=str(data.get("notes", "")),
         )

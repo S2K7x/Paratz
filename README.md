@@ -136,7 +136,7 @@ src/paratz/        core package (coordinator, scope, roe, findings, sarif, audit
   llm/             model-agnostic provider interface: per-task routing (head vs
                    workers), LiteLLM backend, offline stub, config/env builder
   sandbox/         isolated tool execution (+ safe no-op)
-  agents/          worker agents (mapper, sqli, idor, xss)
+  agents/          worker agents (mapper, crawler, sqli, idor, xss)
   validators/      deterministic prove-before-report checks (sqli, idor, xss)
   browser/         headless-browser probes for XSS (playwright + offline stand-in)
   knowledge/       cited methodology briefs that ground the model (sqli, idor, xss)

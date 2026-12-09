@@ -8,6 +8,14 @@ later versions.
 """
 
 from .base import Agent, AgentContext
+from .crawler import CrawlerAgent, CrawlResult, DiscoveredForm
 from .mapper import MapperAgent
 
-__all__ = ["Agent", "AgentContext", "MapperAgent"]
+__all__ = [
+    "Agent",
+    "AgentContext",
+    "CrawlResult",
+    "CrawlerAgent",
+    "DiscoveredForm",
+    "MapperAgent",
+]

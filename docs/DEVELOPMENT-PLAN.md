@@ -80,7 +80,7 @@ Small increments, each runnable. Order:
 | **v0.1** [done] | CLI + RoE + deny-by-default scope + findings model + SARIF + audit + coordinator + mapper; safe stubs (offline) | Strix, PentAGI, XBOW idea, Shannon rule |
 | **v0.2** [done] | Real coordinator + ephemeral workers; SQLi end to end with a deterministic boolean-differential validator; HTTP client (tagged, rate-limited); report. Tested offline against an in-process vulnerable fixture | XBOW (idea), Shannon |
 | **v0.3** [done] | IDOR (A/B accounts) + XSS (headless browser); consensus; dedup | RunSybil, BugBunny, XBOW |
-| **v0.4** [next] | **Discovery & sessions**: crawler in the headless browser (links, forms, JS routes, captured XHR/fetch calls, hidden parameters, pages behind login); request bodies (form + JSON) and path segments become test inputs for SQLi/XSS/IDOR; scripted login per account (username/password) with session refresh; the threat-model plan covers the new inputs | Strix, Shannon, RunSybil |
+| **v0.4** [in progress] | **Discovery & sessions**: crawler in the headless browser (links, forms, JS routes, captured XHR/fetch calls, hidden parameters, pages behind login); request bodies (form + JSON) and path segments become test inputs for SQLi/XSS/IDOR; scripted login per account (username/password) with session refresh; the threat-model plan covers the new inputs | Strix, Shannon, RunSybil |
 | v0.5 | **API engine**: OpenAPI/Swagger import; authorization matrix of N roles (anonymous, user, admin, custom) × endpoints, proven by a differential validator — horizontal BOLA/IDOR and vertical privilege escalation; mass assignment; then GraphQL (introspection, per-field/per-object authorization) | Escape, RunSybil, XBOW |
 | v0.6 | GitHub Action, severity gate; fix re-test by replaying the PoC (regression: a fixed finding is re-checked on every later scan) | Shannon, Strix, Cantina |
 | v0.7 | White-box: source analysis + reconciliation with live (e.g. a mapped `/api/users/{id}` is traced to its controller, a missing authorization check becomes a test the validator proves) | Shannon, Aikido |
@@ -126,7 +126,30 @@ discovery never finds. Hence **v0.4 = discovery & sessions**, **v0.5 = API
 engine** (our niche), white-box moves to v0.7 where it is worth more once the
 surface is mapped. Attack graphs / chaining stay in v2.
 
-**v0.4 next.** Discovery & sessions, scored against the Phase 2 baseline.
+**v0.4 in progress.** Discovery & sessions, scored against the Phase 2 baseline.
+Slices, landing one at a time:
+
+1. **Static crawler — DONE.** A `CrawlerAgent` walks the target over the scoped
+   `HttpClient` (bounded, deny-by-default scope-checked before every fetch),
+   extracting links and forms; the coordinator builds its injection surface
+   from all discovered query-carrying URLs and GET-form fields, so SQLi/XSS
+   reach far more of the app. Opt-in via RoE (`crawl`, `crawl_max_pages`,
+   `crawl_max_depth`), off by default. POST/JSON form bodies are discovered and
+   recorded but not yet tested.
+2. **Request bodies & path segments as inputs — next.** Turn the discovered
+   POST/JSON form bodies and path segments into SQLi/XSS/IDOR test inputs
+   (validators and HTTP client already support non-query injection via the
+   in-process fixtures; the point builders and body-aware requests are the
+   work).
+3. **Scripted login per account — then.** Username/password login with session
+   refresh, so the crawler and validators reach pages behind authentication.
+4. **JS routes & captured XHR/fetch — then.** Discover client-rendered routes
+   and API calls through the headless browser.
+
+Follow-ups noted while landing slice 1: wire the crawl toggle and the crawled
+surface into the `paratz serve` New-scan / Threat-model (plan) screens, so a
+reviewed plan can cover crawled points (today the UI plan only lists the
+target's own points; crawling is reached via the RoE JSON and `paratz scan`).
 
 ## Phase 7 — Tests & benchmark bench (continuous from v0.2)
 Unit/integration tests; engine bench (vulnerable lab + 104 XBOW challenges, then
