@@ -5,12 +5,16 @@ It backs onto an in-memory SQLite database and exposes:
 - ``/item``   : VULNERABLE. Builds SQL by string formatting (numeric context).
 - ``/search`` : VULNERABLE. Builds SQL by string formatting (single-quoted
                 string context).
+- ``/comment``: VULNERABLE via a POST **request body** (field ``body``, a
+                single-quoted string context). Models a form submission, so the
+                v0.4 body-injection path is proven against a field reached only
+                through a POST body.
 - ``/safe``   : SAFE. Uses a parameterized query.
 - ``/static`` : SAFE. Returns the same body regardless of input.
 
-The app takes (method, path, query) and returns (status, body), matching the
-``InProcessApp`` contract so ``InProcessHttpClient`` can drive it with no
-sockets. It is a target to test Paratz against; it is not part of Paratz.
+The app takes (method, path, query, headers, body) and returns (status, body),
+matching the ``InProcessApp`` contract so ``InProcessHttpClient`` can drive it
+with no sockets. It is a target to test Paratz against; not part of Paratz.
 """
 
 from __future__ import annotations
@@ -49,7 +53,27 @@ def make_app():
         path: str,
         query: dict[str, str],
         headers: dict[str, str] | None = None,
+        body: dict[str, str] | None = None,
     ) -> tuple[int, str]:
+        body = body or {}
+        if path == "/comment":
+            # VULNERABLE: a POST form field concatenated into SQL (string
+            # context). Only reachable through the request body, so it proves
+            # the v0.4 body-injection path end to end. A GET returns the form.
+            if method != "POST":
+                form = (
+                    '<html><body><form action="/comment" method="post">'
+                    '<input type="text" name="body" value="widget"></form></body></html>'
+                )
+                return 200, form
+            raw = body.get("body", "")
+            sql = f"SELECT name FROM items WHERE name = '{raw}'"
+            try:
+                rows = conn.execute(sql).fetchall()
+            except sqlite3.Error as exc:
+                return 500, f"<html><body>SQL syntax error: {exc}</body></html>"
+            return 200, _render([r[0] for r in rows])
+
         if path == "/item":
             raw = query.get("id", "1")
             # VULNERABLE: value concatenated straight into the SQL text.

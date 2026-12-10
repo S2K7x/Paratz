@@ -424,7 +424,7 @@ def _needs_both_params_app():
     conn.execute("CREATE TABLE items (id INTEGER, name TEXT)")
     conn.executemany("INSERT INTO items VALUES (?, ?)", [(1, "widget"), (2, "gadget")])
 
-    def app(method, path, query, headers):
+    def app(method, path, query, headers, body=None):
         if path != "/lookup":
             return 404, "not found"
         if query.get("token") != "ok":
@@ -481,7 +481,7 @@ class TestDiscoveryWording(unittest.TestCase):
             coord = Coordinator(
                 roe=roe,
                 audit_path=os.path.join(d, "a.jsonl"),
-                http=InProcessHttpClient(lambda m, p, q, h: (200, "ok")),
+                http=InProcessHttpClient(lambda m, p, q, h, b: (200, "ok")),
             )
             result = coord.scan("http://localhost/")
             report = to_markdown(result)

@@ -83,7 +83,15 @@ class HttpClient(abc.ABC):
         url: str,
         params: dict[str, str] | None = None,
         headers: dict[str, str] | None = None,
+        data: dict[str, str] | None = None,
     ) -> HttpResponse:
+        """Send one request.
+
+        ``params`` are merged into the URL query string. ``data``, when given, is
+        a form-encoded request body (``application/x-www-form-urlencoded``) — the
+        way a browser submits a POST form, and how v0.4 turns a discovered POST
+        form's fields into injection points for the deterministic validators.
+        """
         raise NotImplementedError
 
     def get(
@@ -93,6 +101,74 @@ class HttpClient(abc.ABC):
         headers: dict[str, str] | None = None,
     ) -> HttpResponse:
         return self.request("GET", url, params, headers)
+
+    def post(
+        self,
+        url: str,
+        data: dict[str, str] | None = None,
+        params: dict[str, str] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> HttpResponse:
+        return self.request("POST", url, params, headers, data)
+
+
+@dataclass(frozen=True)
+class RequestSpec:
+    """Where and how a probe for one injection point is sent.
+
+    A validator proves a flaw by replaying a request with probe values in one
+    parameter. v0.3 always placed that parameter in the query string of a GET.
+    v0.4 also tests **request bodies**: a parameter discovered as a POST form
+    field is injected into a form-encoded body instead. ``RequestSpec`` captures
+    that difference once — the fixed request shape plus the *location* the tested
+    parameter occupies — so every validator stays transport-agnostic and the same
+    boolean-differential / execution proof holds whether the parameter lives in
+    the query or the body.
+
+    - ``location="query"``: the tested value is merged into the URL query of a
+      GET; ``url`` already carries the point's sibling parameters.
+    - ``location="form"``: the tested value and the form's other fields
+      (``siblings``) are sent together as a form-encoded POST body, so the
+      baseline request is the real form submission.
+    """
+
+    method: str
+    url: str
+    param: str
+    location: str = "query"
+    siblings: dict[str, str] = field(default_factory=dict)
+
+    @classmethod
+    def query(cls, url: str, param: str) -> RequestSpec:
+        """A GET with the tested parameter in the query string (the v0.3 shape)."""
+        return cls(method="GET", url=url, param=param, location="query")
+
+    @classmethod
+    def form(cls, url: str, param: str, siblings: dict[str, str] | None = None) -> RequestSpec:
+        """A POST with the tested parameter in a form-encoded body."""
+        return cls(
+            method="POST",
+            url=url,
+            param=param,
+            location="form",
+            siblings=dict(siblings or {}),
+        )
+
+    def send(
+        self, http: HttpClient, value: str, headers: dict[str, str] | None = None
+    ) -> HttpResponse:
+        """Replay the request with ``value`` placed at this point's location."""
+        if self.location == "form":
+            body = dict(self.siblings)
+            body[self.param] = value
+            return http.request(self.method, self.url, headers=headers, data=body)
+        return http.request(self.method, self.url, params={self.param: value}, headers=headers)
+
+    def describe(self, value: str) -> str:
+        """A one-line, honest request description for evidence and reproduction."""
+        if self.location == "form":
+            return f"{self.method} {self.url} [body: {self.param}={value}]"
+        return f"{self.method} {self.url} [{self.param}={value}]"
 
 
 class UrllibHttpClient(HttpClient):
@@ -130,6 +206,7 @@ class UrllibHttpClient(HttpClient):
         url: str,
         params: dict[str, str] | None = None,
         headers: dict[str, str] | None = None,
+        data: dict[str, str] | None = None,
     ) -> HttpResponse:
         if params:
             parts = urllib.parse.urlsplit(url)
@@ -144,7 +221,12 @@ class UrllibHttpClient(HttpClient):
         if headers:
             merged.update(headers)
         merged[TRAFFIC_TAG_HEADER] = "1"
-        req = urllib.request.Request(url, method=method, headers=merged)
+        body: bytes | None = None
+        if data is not None:
+            # A form-encoded body, exactly as a browser submits a POST form.
+            body = urllib.parse.urlencode(data).encode("utf-8")
+            merged.setdefault("Content-Type", "application/x-www-form-urlencoded")
+        req = urllib.request.Request(url, data=body, method=method, headers=merged)
         try:
             with self._opener.open(req, timeout=self.timeout) as resp:
                 body = resp.read().decode("utf-8", errors="replace")
@@ -160,10 +242,14 @@ class UrllibHttpClient(HttpClient):
             raise TransportError(f"{method} {url}: {type(exc).__name__}: {reason}") from exc
 
 
-# An in-process app: (method, path, query, headers) -> (status, body). Headers
-# let a fixture model authentication (e.g. a per-account session), which is what
-# the IDOR tests need to drive two accounts against the same endpoint.
-InProcessApp = Callable[[str, str, dict[str, str], dict[str, str]], "tuple[int, str]"]
+# An in-process app: (method, path, query, headers, body) -> (status, body).
+# Headers let a fixture model authentication (e.g. a per-account session), which
+# is what the IDOR tests need to drive two accounts against the same endpoint;
+# ``body`` is the decoded form-encoded request body (v0.4), so a fixture can be
+# vulnerable through a POST field exactly as it is through a query parameter.
+InProcessApp = Callable[
+    [str, str, dict[str, str], dict[str, str], dict[str, str]], "tuple[int, str]"
+]
 
 
 class InProcessHttpClient(HttpClient):
@@ -185,11 +271,12 @@ class InProcessHttpClient(HttpClient):
         url: str,
         params: dict[str, str] | None = None,
         headers: dict[str, str] | None = None,
+        data: dict[str, str] | None = None,
     ) -> HttpResponse:
         parts = urllib.parse.urlsplit(url)
         query = dict(urllib.parse.parse_qsl(parts.query, keep_blank_values=True))
         if params:
             query.update(params)
         self.request_count += 1
-        status, body = self.app(method, parts.path or "/", query, headers or {})
+        status, body = self.app(method, parts.path or "/", query, headers or {}, dict(data or {}))
         return HttpResponse(status, body, {}, url)

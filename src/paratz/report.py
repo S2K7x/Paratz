@@ -32,9 +32,10 @@ def to_markdown(result: RunResult) -> str:
         "",
         (
             "Starting from the target, Paratz crawled in-scope pages — following "
-            "links and reading forms — to find more inputs to test. JavaScript-built "
-            "routes and captured XHR/fetch calls are not yet followed (a later slice "
-            "drives a headless browser for that)."
+            "links and reading forms — to find more inputs to test. A GET form's "
+            "fields are tested in the query string and a POST form's fields in the "
+            "request body. JavaScript-built routes and captured XHR/fetch calls are "
+            "not yet followed (a later slice drives a headless browser for that)."
         ),
         "",
         f"- Pages fetched while crawling: {result.crawled_pages}",
@@ -55,7 +56,12 @@ def to_markdown(result: RunResult) -> str:
         lines.append("- (none)")
     lines += [
         "",
-        f"Injection points tested: {result.injection_points_tested}",
+        f"Injection points tested: {result.injection_points_tested}"
+        + (
+            f" (of which {result.body_points_tested} in a request body)"
+            if result.body_points_tested
+            else ""
+        ),
         f"IDOR probes tested: {result.idor_probes_tested}",
         f"XSS points tested: {result.xss_points_tested}",
         "",

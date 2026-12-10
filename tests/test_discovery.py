@@ -10,7 +10,9 @@ stands in for a networked target. The properties under test:
 - discovered inputs become injection points, so a scan that starts at a
   parameter-less page can now reach and PROVE a vulnerability behind a link —
   coverage a non-crawling scan could not reach;
-- POST-form bodies are discovered but not yet turned into test inputs;
+- a GET form's fields become query injection points and a POST form's fields
+  become request-body injection points (v0.4), so a flaw reachable only through
+  a POST body is discovered by crawling and proven;
 - under a reviewed plan the crawl does not run (nothing is attacked that the
   user did not see).
 """
@@ -93,8 +95,17 @@ class TestCrawler(unittest.TestCase):
         points = {(u.replace(BASE, ""), p) for u, p, _ in r.input_points()}
         self.assertIn(("/item", "id"), points)  # from the link /item?id=1
         self.assertIn(("/search", "name"), points)  # from the GET form
-        # The POST form's body is discovered as a form but is NOT yet an input.
+        # The POST form's field is a *body* input, not a query input, so it does
+        # not appear here (it is returned by body_input_points instead).
         self.assertNotIn(("/comment", "body"), points)
+
+    def test_post_form_fields_are_body_input_points(self):
+        r = self.crawler.crawl([f"{BASE}/"])
+        body_points = {(u.replace(BASE, ""), p) for u, p, _, _ in r.body_input_points()}
+        self.assertIn(("/comment", "body"), body_points)
+        # A POST field is never surfaced as a query input point.
+        query_points = {(u.replace(BASE, ""), p) for u, p, _ in r.input_points()}
+        self.assertNotIn(("/comment", "body"), query_points)
 
     def test_same_endpoint_shape_fetched_once_but_values_recorded(self):
         # /item?id=1 and /item?id=2 are the same shape: fetched once, and both
@@ -111,9 +122,9 @@ class TestCrawler(unittest.TestCase):
                 super().__init__(app)
                 self.methods: list[str] = []
 
-            def request(self, method, url, params=None, headers=None):
+            def request(self, method, url, params=None, headers=None, data=None):
                 self.methods.append(method)
-                return super().request(method, url, params, headers)
+                return super().request(method, url, params, headers, data)
 
         client = RecordingClient(make_app())
         Crawler(http=client, authorize=self.scope.is_authorized, audit=self.audit).crawl(
@@ -161,6 +172,30 @@ class TestDiscoveredFormInputPoints(unittest.TestCase):
         self.assertIn("b=2", url_for_a)
         self.assertNotIn("a=1", url_for_a)
 
+    def test_post_form_keeps_sibling_fields_in_the_body_baseline(self):
+        from paratz.discovery import CrawlResult
+
+        r = CrawlResult(
+            forms=[
+                DiscoveredForm(
+                    action="http://localhost/t", method="POST", fields={"a": "1", "b": "2"}
+                )
+            ]
+        )
+        points = r.body_input_points()
+        self.assertEqual({p for _, p, _, _ in points}, {"a", "b"})
+        # While 'a' is the tested field, its sibling 'b' rides along in the body.
+        siblings_for_a = next(s for _, p, _, s in points if p == "a")
+        self.assertEqual(siblings_for_a, {"b": "2"})
+
+    def test_get_forms_produce_no_body_points(self):
+        from paratz.discovery import CrawlResult
+
+        r = CrawlResult(
+            forms=[DiscoveredForm(action="http://localhost/t", method="GET", fields={"a": "1"})]
+        )
+        self.assertEqual(r.body_input_points(), [])
+
 
 class TestCrawlExpandsCoverage(unittest.TestCase):
     """The headline property: crawling reaches a vuln a flat scan cannot."""
@@ -184,13 +219,30 @@ class TestCrawlExpandsCoverage(unittest.TestCase):
         self.assertTrue(result.authorized)
         self.assertGreater(result.crawled_pages, 0)
         self.assertEqual(result.discovered_forms, 2)  # the GET and the POST form
-        # The index page has no parameters of its own; crawling found /item?id and
-        # /search?name, so both are now tested.
-        self.assertEqual(result.injection_points_tested, 2)
+        # The index page has no parameters of its own; crawling found /item?id
+        # (query) and /search?name (GET form), and the POST form's ``body`` field
+        # (request body), so all three are now tested.
+        self.assertEqual(result.injection_points_tested, 3)
+        self.assertEqual(result.body_points_tested, 1)
         reportable = [f for f in result.findings if f.is_reportable]
         self.assertTrue(reportable)
         self.assertTrue(all(f.status is Status.EXPLOITED for f in reportable))
         self.assertEqual(result.highest_severity, "high")
+        # The headline body-injection property: a flaw reachable only through a
+        # POST body, discovered by crawling to the form, is proven.
+        body_finding = next(
+            (f for f in reportable if f.target.endswith("/comment") and "form field" in f.title),
+            None,
+        )
+        self.assertIsNotNone(body_finding)
+        self.assertEqual(body_finding.cwe, "CWE-89")
+        self.assertIn("request body", body_finding.reproduction)
+
+    def test_impact_off_sends_no_crawl_traffic_nor_body_points(self):
+        result = self._coord(impact_level="off").scan(f"{BASE}/")
+        self.assertEqual(result.crawled_pages, 0)
+        self.assertEqual(result.injection_points_tested, 0)
+        self.assertEqual(result.body_points_tested, 0)
 
     def test_without_crawl_a_flat_scan_finds_nothing_on_the_index(self):
         # An empty approved plan disables the crawl (nothing the user did not
@@ -201,11 +253,6 @@ class TestCrawlExpandsCoverage(unittest.TestCase):
         self.assertEqual(result.crawled_pages, 0)
         self.assertEqual(result.injection_points_tested, 0)
         self.assertEqual([f for f in result.findings if f.is_reportable], [])
-
-    def test_impact_off_sends_no_crawl_traffic(self):
-        result = self._coord(impact_level="off").scan(f"{BASE}/")
-        self.assertEqual(result.crawled_pages, 0)
-        self.assertEqual(result.injection_points_tested, 0)
 
 
 if __name__ == "__main__":

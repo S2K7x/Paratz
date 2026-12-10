@@ -6,12 +6,33 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-Phase 6 **v0.4 — discovery & sessions** is in progress. First slice shipped: an
-HTML crawler. Still to come this version: request bodies (form + JSON) and path
-segments as test inputs, scripted per-account login with session refresh, and
-surfacing discovered inputs in the reviewed "Threat model" plan. See D9.
+Phase 6 **v0.4 — discovery & sessions** is in progress. Shipped so far: an HTML
+crawler (links + forms), and **request-body injection** for SQLi. Still to come
+this version: JSON bodies and path segments as test inputs, request bodies fed
+into reflected-XSS and IDOR, scripted per-account login with session refresh,
+the headless-browser crawl (JS routes, captured XHR/fetch), and surfacing
+discovered inputs in the reviewed "Threat model" plan. See D9.
 
 ### Added
+- **Request-body injection — SQLi over POST forms (v0.4 slice)**. A parameter
+  discovered as a **POST form field** is now tested in a form-encoded request
+  body, not only in a query string. The `HttpClient` gained a form-encoded body
+  (`request(..., data=...)` / `post(...)`), a new `RequestSpec` captures *where*
+  a tested parameter lives (query string vs form body) so every validator stays
+  transport-agnostic, and the `SqliValidator`'s boolean-differential oracle runs
+  unchanged over the body — same proof, same no-false-positive guarantee. The
+  crawler exposes POST-form fields via `CrawlResult.body_input_points()`, and the
+  coordinator feeds them into the SQLi stage (CLI path only, exploitation
+  allowed). Headline property proven offline: a scan that starts at a
+  parameter-less page crawls to a POST form and **proves SQL injection in a body
+  field that no query-string request could reach** (`CWE-89`, EXPLOITED).
+  `RunResult` gains `body_points_tested`; new audit fields on `discovery`,
+  `stage`, `validate` and `run_end`; the report breaks out body points. Fixture
+  `/comment` endpoint (vulnerable only via its POST body) and
+  `tests/test_body_injection.py` (11 tests). JSON bodies, path segments, and
+  body injection for XSS/IDOR are later slices. Safety controls unchanged: the
+  crawl is still GET-only; a POST is sent only by a validator, against a field
+  the crawl discovered, and the scope check runs before every request.
 - **HTML crawler (v0.4, first slice)** — `discovery.py`. Starting from the
   target, Paratz now crawls in-scope pages (following `<a>`/`<area>` links and
   reading `<form>`s) to discover more inputs, instead of testing only the
@@ -23,8 +44,9 @@ surfacing discovered inputs in the reviewed "Threat model" plan. See D9.
   fetched — a target cannot use a link to pull Paratz onto another host or a
   denied path. It is not a JS engine: JavaScript-built routes and captured
   XHR/fetch calls remain a later slice that drives the headless browser (like
-  the real browser is ground truth for XSS). POST forms are discovered and
-  reported but their bodies are not yet test inputs (next slice). `RunResult`
+  the real browser is ground truth for XSS). POST forms are discovered here and
+  their fields are tested as request bodies (see the request-body slice above).
+  `RunResult`
   gains `crawled_pages` and `discovered_forms`; the coordinator logs
   `discovery` and the crawler logs `crawl_done`/`crawl_error`; the report and
   CLI now describe the crawl honestly. Discovery runs only on the unrestricted
