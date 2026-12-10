@@ -80,7 +80,7 @@ Small increments, each runnable. Order:
 | **v0.1** [done] | CLI + RoE + deny-by-default scope + findings model + SARIF + audit + coordinator + mapper; safe stubs (offline) | Strix, PentAGI, XBOW idea, Shannon rule |
 | **v0.2** [done] | Real coordinator + ephemeral workers; SQLi end to end with a deterministic boolean-differential validator; HTTP client (tagged, rate-limited); report. Tested offline against an in-process vulnerable fixture | XBOW (idea), Shannon |
 | **v0.3** [done] | IDOR (A/B accounts) + XSS (headless browser); consensus; dedup | RunSybil, BugBunny, XBOW |
-| **v0.4** [in progress] | **Discovery & sessions**: crawler (links, forms — **done**; JS routes, captured XHR/fetch calls via the headless browser — next); request bodies (form + JSON) and path segments become test inputs for SQLi/XSS/IDOR; scripted login per account (username/password) with session refresh; the threat-model plan covers the new inputs | Strix, Shannon, RunSybil |
+| **v0.4** [in progress] | **Discovery & sessions**: crawler (links, forms — **done**; JS routes, captured XHR/fetch calls via the headless browser — next); request bodies (form — **done**; JSON wired through discovery + path segments — next) become test inputs for SQLi/XSS/IDOR; scripted login per account (username/password) with session refresh; the threat-model plan covers the new inputs | Strix, Shannon, RunSybil |
 | v0.5 | **API engine**: OpenAPI/Swagger import; authorization matrix of N roles (anonymous, user, admin, custom) × endpoints, proven by a differential validator — horizontal BOLA/IDOR and vertical privilege escalation; mass assignment; then GraphQL (introspection, per-field/per-object authorization) | Escape, RunSybil, XBOW |
 | v0.6 | GitHub Action, severity gate; fix re-test by replaying the PoC (regression: a fixed finding is re-checked on every later scan) | Shannon, Strix, Cantina |
 | v0.7 | White-box: source analysis + reconciliation with live (e.g. a mapped `/api/users/{id}` is traced to its controller, a missing authorization check becomes a test the validator proves) | Shannon, Aikido |
@@ -135,11 +135,19 @@ cannot leave the authorized target. It is not a JS engine; JavaScript routes and
 captured XHR/fetch calls are the next crawler slice, using the headless browser.
 Discovery runs on the `paratz scan` path and only when exploitation is allowed;
 under a reviewed plan it is off (nothing is attacked that the user did not see).
-Remaining v0.4 work: (a) request bodies (form + JSON) and path segments as test
-inputs — reusing the already-discovered POST forms; (b) feeding discovered
-object-reference parameters into IDOR; (c) scripted per-account login with
-session refresh; (d) surfacing discovered inputs in the reviewed plan so the UI
-can approve them. Version stays 0.3.0 until v0.4 is complete.
+
+Second slice shipped: **request-body (form) injection**. The HTTP client can
+carry a form or JSON body; the crawler turns each discovered **POST-form** field
+into a request-body injection point (`discovery.InputPoint` with
+`method`/`location`/`body`); and the SQLi validator/worker gained a `location`
+(`query`/`form`/`json`) so the same boolean-differential oracle proves a flaw
+that lives in a request body. A query-only scan could never reach it.
+
+Remaining v0.4 work: (a) wire JSON-body and path-segment inputs through
+discovery (the HTTP + validator plumbing for JSON already exists); (b) feeding
+discovered object-reference parameters into IDOR; (c) scripted per-account login
+with session refresh; (d) surfacing discovered inputs in the reviewed plan so
+the UI can approve them. Version stays 0.3.0 until v0.4 is complete.
 
 ## Phase 7 — Tests & benchmark bench (continuous from v0.2)
 Unit/integration tests; engine bench (vulnerable lab + 104 XBOW challenges, then
@@ -186,11 +194,12 @@ Announce end of support, final release, archive the repo, point to alternatives.
 1. **Phase 2, step 1**: baseline — scan Juice Shop and crAPI with Paratz v0.3,
    write `research/09-baseline.md` with the Phase 7 metrics.
 2. **Phase 6, v0.4**: discovery & sessions. The HTML crawler (links + forms)
-   shipped (`discovery.py`). Next: request bodies (form + JSON) as test inputs
-   reusing the discovered POST forms, then IDOR over crawled object-reference
-   parameters, then scripted login, then the headless-browser crawl for JS
-   routes and captured XHR/fetch — each slice tested offline against in-process
-   fixtures, then re-scored on the baseline.
+   and **request-body (form) injection** shipped (`discovery.py`, `http.py`,
+   SQLi validator/worker). Next: wire JSON-body and path-segment inputs through
+   discovery, then IDOR over crawled object-reference parameters, then scripted
+   login, then the headless-browser crawl for JS routes and captured XHR/fetch —
+   each slice tested offline against in-process fixtures, then re-scored on the
+   baseline.
 
 Phase 2, step 2 (Strix, Shannon, PentAGI side by side) follows, then confirm
 D4–D7.

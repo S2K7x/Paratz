@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import abc
 import http.client
+import inspect
+import json as _json
 import time
 import urllib.error
 import urllib.parse
@@ -83,7 +85,18 @@ class HttpClient(abc.ABC):
         url: str,
         params: dict[str, str] | None = None,
         headers: dict[str, str] | None = None,
+        data: dict[str, str] | None = None,
+        json_body: dict[str, str] | None = None,
     ) -> HttpResponse:
+        """Issue one request.
+
+        ``params`` are merged into the URL's query string. A request body is
+        carried either as ``data`` (``application/x-www-form-urlencoded``) or as
+        ``json_body`` (``application/json``); at most one of the two is given.
+        A body is what v0.4 request-body injection uses to turn a discovered
+        POST form into an injection point — ``params`` alone could only ever
+        reach query parameters.
+        """
         raise NotImplementedError
 
     def get(
@@ -130,6 +143,8 @@ class UrllibHttpClient(HttpClient):
         url: str,
         params: dict[str, str] | None = None,
         headers: dict[str, str] | None = None,
+        data: dict[str, str] | None = None,
+        json_body: dict[str, str] | None = None,
     ) -> HttpResponse:
         if params:
             parts = urllib.parse.urlsplit(url)
@@ -144,7 +159,16 @@ class UrllibHttpClient(HttpClient):
         if headers:
             merged.update(headers)
         merged[TRAFFIC_TAG_HEADER] = "1"
-        req = urllib.request.Request(url, method=method, headers=merged)
+        # A request body (v0.4 request-body injection). json_body wins if both
+        # are given; the content type is set so the target parses it as we mean.
+        body_bytes: bytes | None = None
+        if json_body is not None:
+            body_bytes = _json.dumps(json_body).encode("utf-8")
+            merged.setdefault("Content-Type", "application/json")
+        elif data is not None:
+            body_bytes = urllib.parse.urlencode(data).encode("utf-8")
+            merged.setdefault("Content-Type", "application/x-www-form-urlencoded")
+        req = urllib.request.Request(url, data=body_bytes, method=method, headers=merged)
         try:
             with self._opener.open(req, timeout=self.timeout) as resp:
                 body = resp.read().decode("utf-8", errors="replace")
@@ -162,8 +186,12 @@ class UrllibHttpClient(HttpClient):
 
 # An in-process app: (method, path, query, headers) -> (status, body). Headers
 # let a fixture model authentication (e.g. a per-account session), which is what
-# the IDOR tests need to drive two accounts against the same endpoint.
-InProcessApp = Callable[[str, str, dict[str, str], dict[str, str]], "tuple[int, str]"]
+# the IDOR tests need to drive two accounts against the same endpoint. A fixture
+# that models request-body endpoints (v0.4 form/JSON injection) may take an
+# optional 5th argument, ``body`` (the decoded body fields as a dict, or None);
+# the client passes it only when the callable accepts it, so existing four-arg
+# fixtures keep working unchanged.
+InProcessApp = Callable[..., "tuple[int, str]"]
 
 
 class InProcessHttpClient(HttpClient):
@@ -178,6 +206,24 @@ class InProcessHttpClient(HttpClient):
     def __init__(self, app: InProcessApp):
         self.app = app
         self.request_count = 0
+        self._accepts_body = self._arity_accepts_body(app)
+
+    @staticmethod
+    def _arity_accepts_body(app: InProcessApp) -> bool:
+        """True when ``app`` can receive the optional 5th ``body`` argument.
+
+        Decided once from the callable's signature so a four-arg fixture is
+        never handed an argument it cannot take. A callable with ``*args`` is
+        assumed to accept it.
+        """
+        try:
+            params = list(inspect.signature(app).parameters.values())
+        except (TypeError, ValueError):
+            return False
+        if any(p.kind is p.VAR_POSITIONAL for p in params):
+            return True
+        positional = [p for p in params if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)]
+        return len(positional) >= 5
 
     def request(
         self,
@@ -185,11 +231,22 @@ class InProcessHttpClient(HttpClient):
         url: str,
         params: dict[str, str] | None = None,
         headers: dict[str, str] | None = None,
+        data: dict[str, str] | None = None,
+        json_body: dict[str, str] | None = None,
     ) -> HttpResponse:
         parts = urllib.parse.urlsplit(url)
         query = dict(urllib.parse.parse_qsl(parts.query, keep_blank_values=True))
         if params:
             query.update(params)
+        body: dict[str, str] | None = None
+        if json_body is not None:
+            body = dict(json_body)
+        elif data is not None:
+            body = dict(data)
         self.request_count += 1
-        status, body = self.app(method, parts.path or "/", query, headers or {})
-        return HttpResponse(status, body, {}, url)
+        path = parts.path or "/"
+        if self._accepts_body:
+            status, text = self.app(method, path, query, headers or {}, body)
+        else:
+            status, text = self.app(method, path, query, headers or {})
+        return HttpResponse(status, text, {}, url)

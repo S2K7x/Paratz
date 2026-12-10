@@ -11,7 +11,7 @@ finding is born EXPLOITED or not at all.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from ..findings import Finding, Severity, Status
 from ..knowledge import SQLI_METHODOLOGY
@@ -25,6 +25,13 @@ class InjectionPoint:
     url: str
     param: str
     value: str  # the original (baseline) value of the parameter
+    # Where the parameter is injected. "query" (default) is a URL query
+    # parameter, exactly as through v0.3; "form"/"json" are request-body fields
+    # that v0.4 discovery turns up from POST forms. ``method`` is the baseline
+    # request method and ``body`` the sibling body fields kept alongside.
+    method: str = "GET"
+    location: str = "query"
+    body: dict[str, str] = field(default_factory=dict)
 
 
 class SqliAgent(Agent):
@@ -119,21 +126,40 @@ class SqliAgent(Agent):
 
         validator = SqliValidator()
         result = validator.validate(
-            ctx.http, point.url, point.param, point.value, contexts=contexts
+            ctx.http,
+            point.url,
+            point.param,
+            point.value,
+            contexts=contexts,
+            method=point.method,
+            location=point.location,
+            body=point.body,
         )
         ctx.audit.record(
             "validate",
             vuln_class=validator.vuln_class,
             url=point.url,
             param=point.param,
+            location=point.location,
             confirmed=result.confirmed,
             technique=result.technique,
         )
         if not result.confirmed:
             return []
 
+        # Where the parameter lives, spelled out for the human reading the
+        # report: a query parameter, or a field carried in the request body.
+        if point.location == "query":
+            placed = f"query parameter {point.param!r}"
+            repro_where = f"{point.param}={point.value}"
+        else:
+            placed = f"{point.location} body field {point.param!r}"
+            repro_where = (
+                f"a {point.method} request to {point.url} with {point.param}={point.value}"
+            )
+
         finding = Finding(
-            title=f"SQL injection in parameter '{point.param}'",
+            title=f"SQL injection in {placed}",
             severity=Severity.HIGH,
             target=point.url,
             cwe=validator.cwe,
@@ -142,7 +168,7 @@ class SqliAgent(Agent):
             description=result.detail,
             reproduction=(
                 f"Against {point.url}, compare the responses to "
-                f"{point.param}={point.value} (baseline), an always-true variant, "
+                f"{repro_where} (baseline), an always-true variant, "
                 f"and an always-false variant. Technique: {result.technique}."
             ),
             remediation=(
@@ -151,7 +177,7 @@ class SqliAgent(Agent):
                 "input validation as defence in depth."
             ),
             evidence=result.evidence,
-            signature=f"sqli:{point.url}:{point.param}",
+            signature=f"sqli:{point.url}:{point.location}:{point.param}",
         )
         return [finding]
 
