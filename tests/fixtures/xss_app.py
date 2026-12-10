@@ -10,7 +10,7 @@ against both vulnerable and safe handling with no browser and no network:
 - ``/safe``  : SAFE. HTML-escapes ``q`` before reflecting it.
 - ``/static``: SAFE. Ignores input entirely.
 
-It returns (status, body) for (method, path, query, headers), matching the
+It returns (status, body) for (method, path, query, headers, body), matching the
 ``InProcessApp`` contract. It is a target to test Paratz against; not part of it.
 """
 
@@ -25,6 +25,7 @@ def make_app():
         path: str,
         query: dict[str, str],
         headers: dict[str, str] | None = None,
+        body: dict[str, str] | None = None,
     ) -> tuple[int, str]:
         q = query.get("q", "")
 

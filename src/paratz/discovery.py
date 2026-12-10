@@ -21,9 +21,11 @@ Everything here is **read-only and deterministic**:
   and a target cannot use a link to bounce Paratz onto another host.
 
 The crawl is bounded (pages, depth, links and forms) so it always terminates
-and never floods a target. ``POST`` forms are *discovered and reported* here but
-their bodies are not yet turned into test inputs: request-body injection is the
-next v0.4 slice and will reuse these discovered forms.
+and never floods a target. Both ``GET`` forms (fields become query injection
+points, via :meth:`CrawlResult.input_points`) and ``POST`` forms (fields become
+form-body injection points, via :meth:`CrawlResult.body_input_points`) feed the
+exploitation workers; the crawl itself still sends only ``GET`` — a POST is sent
+only later, by a validator, against a field this crawl discovered.
 """
 
 from __future__ import annotations
@@ -49,8 +51,9 @@ class DiscoveredForm:
 
     ``action`` is already resolved to an absolute URL and ``method`` upper-cased
     (defaulting to ``GET`` as a browser would). ``fields`` maps each named
-    control to its default value, so a GET form's fields become injection points
-    with a realistic baseline request.
+    control to its default value, so a GET form's fields become query injection
+    points and a POST form's fields become form-body injection points, each with
+    a realistic baseline request (the form's other fields carried alongside).
     """
 
     action: str
@@ -75,8 +78,9 @@ class CrawlResult:
         *sibling* parameters while leaving the tested one out (the HTTP client
         merges the tested value back in), so the baseline request stays realistic
         — exactly the convention the coordinator uses for the target URL. Results
-        are de-duplicated by ``(url, param)``. POST-form bodies are intentionally
-        excluded: they are the next slice's inputs.
+        are de-duplicated by ``(url, param)``. POST-form bodies are excluded here;
+        they are returned by :meth:`body_input_points` instead, because they are
+        sent as a request body rather than a query string.
         """
         seen: set[tuple[str, str]] = set()
         points: list[tuple[str, str, str]] = []
@@ -106,6 +110,31 @@ class CrawlResult:
                 url = parts._replace(query=urlencode(base), fragment="").geturl()
                 add(url, name, form.fields.get(name, ""))
 
+        return points
+
+    def body_input_points(self) -> list[tuple[str, str, str, dict[str, str]]]:
+        """``(action, param, baseline_value, siblings)`` tuples from POST forms.
+
+        Each field of a discovered **POST** form becomes a request-body injection
+        point: the field is the one tested, and ``siblings`` carries the form's
+        other fields so the baseline request is the real submission (the same
+        realistic-baseline convention as :meth:`input_points`, moved into the
+        body). The crawler never sends a POST itself — a validator sends one only
+        to prove or refute a flaw in a field discovered here. De-duplicated by
+        ``(action, param)``.
+        """
+        seen: set[tuple[str, str]] = set()
+        points: list[tuple[str, str, str, dict[str, str]]] = []
+        for form in self.forms:
+            if form.method != "POST":
+                continue
+            for name in form.fields:
+                key = (form.action, name)
+                if key in seen:
+                    continue
+                seen.add(key)
+                siblings = {n: v for n, v in form.fields.items() if n != name}
+                points.append((form.action, name, form.fields.get(name, ""), siblings))
         return points
 
 

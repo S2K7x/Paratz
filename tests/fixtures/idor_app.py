@@ -16,7 +16,7 @@ The session is carried in an ``X-Session`` request header, which the
 - ``/public``  : SAFE. Returns the same body for everyone (a public page); the
                  validator must NOT flag this as an IDOR.
 
-Like the SQLi fixture, it takes (method, path, query, headers) and returns
+Like the SQLi fixture, it takes (method, path, query, headers, body) and returns
 (status, body). It is a target to test Paratz against; it is not part of Paratz.
 """
 
@@ -53,6 +53,7 @@ def make_app():
         path: str,
         query: dict[str, str],
         headers: dict[str, str] | None = None,
+        body: dict[str, str] | None = None,
     ) -> tuple[int, str]:
         headers = headers or {}
         session = headers.get("X-Session", "")

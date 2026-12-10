@@ -11,9 +11,10 @@ finding is born EXPLOITED or not at all.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from ..findings import Finding, Severity, Status
+from ..http import RequestSpec
 from ..knowledge import SQLI_METHODOLOGY
 from ..llm.base import Message, Role
 from ..validators.sqli import SqliValidator, _Context, _contexts, build_context
@@ -25,6 +26,18 @@ class InjectionPoint:
     url: str
     param: str
     value: str  # the original (baseline) value of the parameter
+    # Where the parameter lives in the request. v0.3 points are query parameters
+    # on a GET; v0.4 adds form-body points (a discovered POST form field),
+    # carrying the form's other fields so the baseline request stays realistic.
+    location: str = "query"  # "query" | "form"
+    method: str = "GET"
+    siblings: dict[str, str] = field(default_factory=dict)
+
+    def spec(self) -> RequestSpec:
+        """How the validator must send a probe for this point."""
+        if self.location == "form":
+            return RequestSpec.form(self.url, self.param, self.siblings)
+        return RequestSpec.query(self.url, self.param)
 
 
 class SqliAgent(Agent):
@@ -117,23 +130,26 @@ class SqliAgent(Agent):
                 model_added=len(extra),
             )
 
+        spec = point.spec()
         validator = SqliValidator()
         result = validator.validate(
-            ctx.http, point.url, point.param, point.value, contexts=contexts
+            ctx.http, point.url, point.param, point.value, contexts=contexts, spec=spec
         )
         ctx.audit.record(
             "validate",
             vuln_class=validator.vuln_class,
             url=point.url,
             param=point.param,
+            location=point.location,
             confirmed=result.confirmed,
             technique=result.technique,
         )
         if not result.confirmed:
             return []
 
+        where = "form field" if point.location == "form" else "parameter"
         finding = Finding(
-            title=f"SQL injection in parameter '{point.param}'",
+            title=f"SQL injection in {where} '{point.param}'",
             severity=Severity.HIGH,
             target=point.url,
             cwe=validator.cwe,
@@ -141,9 +157,11 @@ class SqliAgent(Agent):
             confidence=0.99,
             description=result.detail,
             reproduction=(
-                f"Against {point.url}, compare the responses to "
+                f"Against {spec.method} {point.url}, compare the responses to "
                 f"{point.param}={point.value} (baseline), an always-true variant, "
-                f"and an always-false variant. Technique: {result.technique}."
+                f"and an always-false variant, sent in the "
+                f"{'request body' if point.location == 'form' else 'query string'}. "
+                f"Technique: {result.technique}."
             ),
             remediation=(
                 "Use parameterized queries / prepared statements; never build SQL by "
@@ -151,7 +169,13 @@ class SqliAgent(Agent):
                 "input validation as defence in depth."
             ),
             evidence=result.evidence,
-            signature=f"sqli:{point.url}:{point.param}",
+            # Form-body points carry the location so a body field and a query
+            # parameter of the same name on the same URL stay distinct findings.
+            signature=(
+                f"sqli:{point.url}:form:{point.param}"
+                if point.location == "form"
+                else f"sqli:{point.url}:{point.param}"
+            ),
         )
         return [finding]
 

@@ -30,7 +30,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ..findings import Evidence
-from ..http import HttpClient, HttpResponse
+from ..http import HttpClient, HttpResponse, RequestSpec
 from .base import ValidationResult, Validator
 
 # Corroborating only; never the sole basis for a confirmation.
@@ -117,6 +117,7 @@ class SqliValidator(Validator):
         param: str,
         baseline_value: str,
         contexts: list[_Context] | None = None,
+        spec: RequestSpec | None = None,
     ) -> ValidationResult:
         """Prove or refute injection at ``param``.
 
@@ -124,12 +125,19 @@ class SqliValidator(Validator):
         the deterministic defaults (numeric + single-quoted string) are used. The
         model-guided step passes a wider, prioritized list here — but every
         context is still only a boolean differential, and proof is unchanged.
+
+        ``spec`` says where the tested parameter lives: by default a query
+        parameter on a GET (the v0.3 shape), but v0.4 also passes a form-body
+        spec so a discovered POST field is probed in the request body. The oracle
+        is identical either way — the differential experiment does not care how
+        the value reaches the parameter.
         """
-        baseline = http.get(url, {param: baseline_value})
+        spec = spec or RequestSpec.query(url, param)
+        baseline = spec.send(http, baseline_value)
 
         for ctx in contexts or _contexts(baseline_value):
-            true_resp = http.get(url, {param: ctx.true_payload})
-            false_resp = http.get(url, {param: ctx.false_payload})
+            true_resp = spec.send(http, ctx.true_payload)
+            false_resp = spec.send(http, ctx.false_payload)
 
             true_matches = _same(true_resp, baseline)
             false_differs = not _same(false_resp, baseline)
@@ -137,8 +145,8 @@ class SqliValidator(Validator):
                 continue
 
             # Reproduce once: a real injection behaves the same way again.
-            true_again = http.get(url, {param: ctx.true_payload})
-            false_again = http.get(url, {param: ctx.false_payload})
+            true_again = spec.send(http, ctx.true_payload)
+            false_again = spec.send(http, ctx.false_payload)
             if not (_same(true_again, baseline) and not _same(false_again, baseline)):
                 continue
 
@@ -149,7 +157,7 @@ class SqliValidator(Validator):
             evidence = [
                 Evidence(
                     description=f"Baseline: {param}={baseline_value!r}",
-                    request=f"GET {url} [{param}={baseline_value}]",
+                    request=spec.describe(baseline_value),
                     response=f"HTTP {baseline.status}, {len(baseline.body)} bytes",
                 ),
                 Evidence(
@@ -157,7 +165,7 @@ class SqliValidator(Validator):
                         f"Always-true probe ({ctx.name} context): "
                         f"{param}={ctx.true_payload!r} -> same as baseline"
                     ),
-                    request=f"GET {url} [{param}={ctx.true_payload}]",
+                    request=spec.describe(ctx.true_payload),
                     response=f"HTTP {true_resp.status}, {len(true_resp.body)} bytes",
                 ),
                 Evidence(
@@ -165,7 +173,7 @@ class SqliValidator(Validator):
                         f"Always-false probe ({ctx.name} context): "
                         f"{param}={ctx.false_payload!r} -> differs from baseline"
                     ),
-                    request=f"GET {url} [{param}={ctx.false_payload}]",
+                    request=spec.describe(ctx.false_payload),
                     response=f"HTTP {false_resp.status}, {len(false_resp.body)} bytes",
                 ),
                 Evidence(description="Reproduced: true/false behaviour held on a second run."),
