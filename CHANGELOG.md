@@ -6,10 +6,32 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-Next up: a baseline scan of Juice Shop and crAPI, then Phase 6 v0.4 — discovery
-& sessions (crawler, request bodies as inputs, scripted login). See D9.
+Phase 6 **v0.4 — discovery & sessions** is in progress. First slice shipped: an
+HTML crawler. Still to come this version: request bodies (form + JSON) and path
+segments as test inputs, scripted per-account login with session refresh, and
+surfacing discovered inputs in the reviewed "Threat model" plan. See D9.
 
 ### Added
+- **HTML crawler (v0.4, first slice)** — `discovery.py`. Starting from the
+  target, Paratz now crawls in-scope pages (following `<a>`/`<area>` links and
+  reading `<form>`s) to discover more inputs, instead of testing only the
+  parameters on the URL the user passed. Discovered query parameters and
+  **GET-form** fields become injection points, so SQLi and reflected-XSS testing
+  reach vulnerabilities behind links that a flat scan never saw. The crawl is
+  read-only (GET only), bounded (pages, depth, links, forms, body size), and
+  every candidate URL passes the deny-by-default scope check *before* it is
+  fetched — a target cannot use a link to pull Paratz onto another host or a
+  denied path. It is not a JS engine: JavaScript-built routes and captured
+  XHR/fetch calls remain a later slice that drives the headless browser (like
+  the real browser is ground truth for XSS). POST forms are discovered and
+  reported but their bodies are not yet test inputs (next slice). `RunResult`
+  gains `crawled_pages` and `discovered_forms`; the coordinator logs
+  `discovery` and the crawler logs `crawl_done`/`crawl_error`; the report and
+  CLI now describe the crawl honestly. Discovery runs only on the unrestricted
+  `paratz scan` path and only when the impact level permits exploitation — under
+  a reviewed plan nothing is attacked that the user did not see, and `impact=off`
+  sends no crawl traffic. New offline fixture `tests/fixtures/crawl_app.py` and
+  `tests/test_discovery.py` (10 tests). Safety controls unchanged.
 - "Threat model" screen in `paratz serve` (`#/plan`), the consent surface
   between New scan and Live run: the plan of every test the scan would run
   (SQL injection and reflected XSS per query parameter, IDOR per parameter and

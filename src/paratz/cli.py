@@ -433,8 +433,8 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         return 3
 
     print(f"Scanned {args.target}")
-    # The mapper lists candidate paths; it does not request them (no crawling yet).
-    print(f"  candidate endpoints listed (in scope, not fetched): {len(result.endpoints)}")
+    print(f"  candidate seed paths (in scope): {len(result.endpoints)}")
+    print(f"  pages crawled: {result.crawled_pages}  forms discovered: {result.discovered_forms}")
     print(f"  injection points tested: {result.injection_points_tested}")
     print(f"  proven findings: {sum(1 for f in result.findings if f.is_reportable)}")
     print(f"  highest proven severity: {result.highest_severity}")

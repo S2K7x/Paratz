@@ -31,6 +31,7 @@ from .audit import AuditLog
 from .browser.base import BrowserProbe
 from .browser.noop import NoopBrowserProbe
 from .consensus import ConsensusPolicy, dedup, run_with_consensus
+from .discovery import Crawler
 from .findings import Finding, max_severity
 from .http import HttpClient, TransportError, UrllibHttpClient
 from .knowledge import IDOR_METHODOLOGY
@@ -51,6 +52,10 @@ class RunResult:
     injection_points_tested: int = 0
     idor_probes_tested: int = 0
     xss_points_tested: int = 0
+    # Discovery (v0.4): pages the crawler fetched and forms it found. A scan's
+    # coverage is only as good as what discovery reached.
+    crawled_pages: int = 0
+    discovered_forms: int = 0
     # Points that could not be tested (network failure, ...). A run with errors
     # is incomplete: "no findings" does not mean "not vulnerable".
     errors: list[str] = field(default_factory=list)
@@ -95,9 +100,10 @@ def test_id(
 def injection_points(target: str) -> list[InjectionPoint]:
     """Candidate injection points derived from the target URL's query string.
 
-    v0.2 tests the parameters present on the target URL itself. Crawling and
-    form discovery to find more parameters land in a later version (consistent
-    with the mapper, which does not yet crawl).
+    These are the parameters present on the target URL itself. As of v0.4 the
+    coordinator also crawls the target (``discovery.Crawler``) to discover more
+    injection points from in-scope links and forms, and merges them into the
+    SQLi and XSS stages; this function covers only the entry URL's own query.
     """
     parts = urlsplit(target)
     pairs = parse_qsl(parts.query, keep_blank_values=True)
@@ -321,6 +327,8 @@ class Coordinator:
         findings: list[Finding] = []
         errors: list[str] = []
         not_tested = {"count": 0, "announced": 0}
+        crawled_pages = 0
+        discovered_forms = 0
 
         def stopped() -> bool:
             if self.stop is None or not self.stop.is_set():
@@ -342,6 +350,37 @@ class Coordinator:
                 self.audit.record("worker_error", stage=stage, url=url, param=param, error=str(exc))
                 errors.append(f"{stage} {url} [{param}]: {exc}")
                 return []
+
+        # v0.4 discovery & sessions — crawl: turn the application's own pages
+        # into injection points. Read-only (GET), scope-checked and bounded (see
+        # discovery.Crawler). Only on the unrestricted CLI path: under a reviewed
+        # plan nothing runs that the user did not see, so crawl-found points are
+        # not attacked (same gate as the model-guided IDOR step), and only when
+        # the impact level permits exploitation, to keep "impact off" traffic-free.
+        if self.approved is None and exploitation and not stopped():
+            crawl = Crawler(
+                http=self.http,
+                authorize=ctx.authorize,
+                audit=self.audit,
+                should_stop=lambda: self.stop is not None and self.stop.is_set(),
+            ).crawl([target, *mapped["endpoints"]])
+            crawled_pages = len(crawl.pages)
+            discovered_forms = len(crawl.forms)
+            existing = {(p.url, p.param) for p in all_points}
+            added = 0
+            for url, param, value in crawl.input_points():
+                if (url, param) in existing:
+                    continue
+                existing.add((url, param))
+                all_points.append(InjectionPoint(url=url, param=param, value=value))
+                added += 1
+            self.audit.record(
+                "discovery",
+                pages=crawled_pages,
+                forms=discovered_forms,
+                known_points=len(all_points) - added,
+                new_points=added,
+            )
 
         points = [p for p in all_points if approved(test_id("sqli", p.param))]
         self.audit.record("stage", name="sqli", planned=len(points))
@@ -472,6 +511,8 @@ class Coordinator:
             "run_end",
             target=target,
             endpoints=len(mapped["endpoints"]),
+            crawled_pages=crawled_pages,
+            discovered_forms=discovered_forms,
             injection_points=tested[0],
             idor_probes=tested[1],
             xss_points=tested[2],
@@ -492,6 +533,8 @@ class Coordinator:
             injection_points_tested=tested[0],
             idor_probes_tested=tested[1],
             xss_points_tested=tested[2],
+            crawled_pages=crawled_pages,
+            discovered_forms=discovered_forms,
             errors=errors,
             stopped=was_stopped,
             exploitation=exploitation,

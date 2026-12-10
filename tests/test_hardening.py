@@ -472,10 +472,10 @@ class TestSiblingParamsKept(unittest.TestCase):
         self.assertEqual(query, {"token": "ok", "q": "<p>"})
 
 
-class TestCandidateEndpointWording(unittest.TestCase):
-    """Bug 15: the report must not claim endpoints were mapped/fetched."""
+class TestDiscoveryWording(unittest.TestCase):
+    """The report describes discovery honestly: seed paths plus a real crawl."""
 
-    def test_report_says_listed_not_fetched(self):
+    def test_report_describes_crawl_and_seed_paths(self):
         roe = RulesOfEngagement.from_dict(_roe())
         with tempfile.TemporaryDirectory() as d:
             coord = Coordinator(
@@ -483,10 +483,14 @@ class TestCandidateEndpointWording(unittest.TestCase):
                 audit_path=os.path.join(d, "a.jsonl"),
                 http=InProcessHttpClient(lambda m, p, q, h: (200, "ok")),
             )
-            report = to_markdown(coord.scan("http://localhost/"))
-        self.assertIn("Candidate endpoints", report)
-        self.assertIn("not fetched", report)
+            result = coord.scan("http://localhost/")
+            report = to_markdown(result)
+        self.assertIn("## Discovery", report)
+        self.assertIn("Candidate seed paths", report)
+        self.assertIn("Pages fetched while crawling", report)
         self.assertNotIn("Mapped endpoints", report)
+        # The crawl actually fetched the in-scope seeds (not merely listed them).
+        self.assertGreater(result.crawled_pages, 0)
 
 
 if __name__ == "__main__":

@@ -28,11 +28,24 @@ def to_markdown(result: RunResult) -> str:
         return "\n".join(lines)
 
     lines += [
-        "## Candidate endpoints (in scope)",
+        "## Discovery",
         "",
         (
-            "Conventional and model-suggested paths that passed the scope check. "
-            "They were listed, not fetched: Paratz does not crawl yet."
+            "Starting from the target, Paratz crawled in-scope pages — following "
+            "links and reading forms — to find more inputs to test. JavaScript-built "
+            "routes and captured XHR/fetch calls are not yet followed (a later slice "
+            "drives a headless browser for that)."
+        ),
+        "",
+        f"- Pages fetched while crawling: {result.crawled_pages}",
+        f"- Forms discovered: {result.discovered_forms}",
+        "",
+        "### Candidate seed paths (in scope)",
+        "",
+        (
+            "Conventional and model-suggested paths that passed the scope check and "
+            "seeded the crawl. Those that exist were fetched; the rest returned "
+            "nothing and were dropped."
         ),
         "",
     ]
