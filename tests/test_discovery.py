@@ -10,7 +10,8 @@ stands in for a networked target. The properties under test:
 - discovered inputs become injection points, so a scan that starts at a
   parameter-less page can now reach and PROVE a vulnerability behind a link —
   coverage a non-crawling scan could not reach;
-- POST-form bodies are discovered but not yet turned into test inputs;
+- a POST form's fields become request-body injection points, so a flaw reachable
+  only through a form body is proven too;
 - under a reviewed plan the crawl does not run (nothing is attacked that the
   user did not see).
 """
@@ -88,13 +89,16 @@ class TestCrawler(unittest.TestCase):
         # A non-HTTP scheme (mailto:) is ignored entirely, not recorded as a link.
         self.assertFalse(any("mailto" in u for u in r.links))
 
-    def test_input_points_cover_links_and_get_forms_only(self):
+    def test_input_points_cover_links_get_forms_and_post_bodies(self):
         r = self.crawler.crawl([f"{BASE}/"])
-        points = {(u.replace(BASE, ""), p) for u, p, _ in r.input_points()}
-        self.assertIn(("/item", "id"), points)  # from the link /item?id=1
-        self.assertIn(("/search", "name"), points)  # from the GET form
-        # The POST form's body is discovered as a form but is NOT yet an input.
-        self.assertNotIn(("/comment", "body"), points)
+        points = {(p.url.replace(BASE, ""), p.param, p.location) for p in r.input_points()}
+        self.assertIn(("/item", "id", "query"), points)  # from the link /item?id=1
+        self.assertIn(("/search", "name", "query"), points)  # from the GET form
+        # The POST form's field is now a request-body injection point.
+        self.assertIn(("/comment", "author", "form"), points)
+        comment = next(p for p in r.input_points() if p.param == "author")
+        self.assertEqual(comment.method, "POST")
+        self.assertEqual(comment.value, "widget")
 
     def test_same_endpoint_shape_fetched_once_but_values_recorded(self):
         # /item?id=1 and /item?id=2 are the same shape: fetched once, and both
@@ -102,7 +106,7 @@ class TestCrawler(unittest.TestCase):
         r = self.crawler.crawl([f"{BASE}/"])
         item_fetches = [u for u in r.pages if u.startswith(f"{BASE}/item")]
         self.assertEqual(len(item_fetches), 1)
-        item_points = [(u, p) for u, p, _ in r.input_points() if "/item" in u and p == "id"]
+        item_points = [p for p in r.input_points() if "/item" in p.url and p.param == "id"]
         self.assertEqual(len(item_points), 1)
 
     def test_only_get_requests_are_sent(self):
@@ -154,10 +158,10 @@ class TestDiscoveredFormInputPoints(unittest.TestCase):
                 )
             ]
         )
-        points = {(p, u) for u, p, _ in r.input_points()}
-        self.assertEqual({p for p, _ in points}, {"a", "b"})
+        points = r.input_points()
+        self.assertEqual({p.param for p in points}, {"a", "b"})
         # While 'a' is the tested param, its sibling 'b' stays in the URL.
-        url_for_a = next(u for u, p, _ in r.input_points() if p == "a")
+        url_for_a = next(p.url for p in points if p.param == "a")
         self.assertIn("b=2", url_for_a)
         self.assertNotIn("a=1", url_for_a)
 
@@ -184,13 +188,31 @@ class TestCrawlExpandsCoverage(unittest.TestCase):
         self.assertTrue(result.authorized)
         self.assertGreater(result.crawled_pages, 0)
         self.assertEqual(result.discovered_forms, 2)  # the GET and the POST form
-        # The index page has no parameters of its own; crawling found /item?id and
-        # /search?name, so both are now tested.
-        self.assertEqual(result.injection_points_tested, 2)
+        # The index page has no parameters of its own; crawling found /item?id,
+        # /search?name (query) and the /comment POST form (body), so all three
+        # are now tested.
+        self.assertEqual(result.injection_points_tested, 3)
         reportable = [f for f in result.findings if f.is_reportable]
         self.assertTrue(reportable)
         self.assertTrue(all(f.status is Status.EXPLOITED for f in reportable))
         self.assertEqual(result.highest_severity, "high")
+
+    def test_scan_proves_a_vuln_reachable_only_through_a_post_body(self):
+        # /comment is vulnerable only via its POST body field 'author'; a scan
+        # that never sends a body could not reach it. The crawler discovers the
+        # form and the request-body injection stage proves the flaw.
+        result = self._coord().scan(f"{BASE}/")
+        body_findings = [
+            f
+            for f in result.findings
+            if f.is_reportable and "/comment" in f.target and "author" in f.title
+        ]
+        self.assertEqual(len(body_findings), 1)
+        finding = body_findings[0]
+        self.assertIs(finding.status, Status.EXPLOITED)
+        self.assertIn("body field", finding.title)
+        # The evidence replays a POST with a body, not a GET query.
+        self.assertTrue(any("form body" in e.request for e in finding.evidence))
 
     def test_without_crawl_a_flat_scan_finds_nothing_on_the_index(self):
         # An empty approved plan disables the crawl (nothing the user did not

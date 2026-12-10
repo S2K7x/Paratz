@@ -21,9 +21,12 @@ Everything here is **read-only and deterministic**:
   and a target cannot use a link to bounce Paratz onto another host.
 
 The crawl is bounded (pages, depth, links and forms) so it always terminates
-and never floods a target. ``POST`` forms are *discovered and reported* here but
-their bodies are not yet turned into test inputs: request-body injection is the
-next v0.4 slice and will reuse these discovered forms.
+and never floods a target. Both ``GET`` and ``POST`` forms are turned into test
+inputs: a GET form's fields become query injection points, and a ``POST`` form's
+fields become **request-body** injection points (``application/x-www-form-urlencoded``),
+so the exploitation workers can reach parameters that only ever travel in a body.
+Sending those bodies is the exploitation stage's job, under the same impact gate
+and scope checks as any other request; discovery itself stays read-only ``GET``.
 """
 
 from __future__ import annotations
@@ -59,6 +62,26 @@ class DiscoveredForm:
 
 
 @dataclass
+class InputPoint:
+    """One candidate injection point discovery turned up.
+
+    ``location`` says *where* the tested parameter lives: ``"query"`` (merged
+    into the URL's query string, as every point was through v0.3) or ``"form"``
+    (a field in an ``application/x-www-form-urlencoded`` request body). ``method``
+    is the HTTP method the baseline request uses, and ``body`` carries the
+    point's *sibling* body fields (the tested one left out) so a body request
+    stays realistic — the exact query-string convention, moved to the body.
+    """
+
+    url: str
+    param: str
+    value: str
+    method: str = "GET"
+    location: str = "query"
+    body: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
 class CrawlResult:
     pages: list[str] = field(default_factory=list)  # URLs actually fetched (2xx-or-not)
     links: list[str] = field(default_factory=list)  # distinct in-scope links found
@@ -67,25 +90,26 @@ class CrawlResult:
     errors: list[str] = field(default_factory=list)  # fetches that failed (network)
     requests: int = 0
 
-    def input_points(self) -> list[tuple[str, str, str]]:
-        """``(url, param, baseline_value)`` triples this crawl turned up.
+    def input_points(self) -> list[InputPoint]:
+        """The injection points this crawl turned up.
 
         Each query parameter on a discovered link, and each field of a discovered
-        **GET** form, becomes one triple. The ``url`` always carries the point's
-        *sibling* parameters while leaving the tested one out (the HTTP client
-        merges the tested value back in), so the baseline request stays realistic
-        — exactly the convention the coordinator uses for the target URL. Results
-        are de-duplicated by ``(url, param)``. POST-form bodies are intentionally
-        excluded: they are the next slice's inputs.
+        **GET** form, becomes a ``query`` :class:`InputPoint` whose ``url`` carries
+        the point's *sibling* parameters while leaving the tested one out (the
+        HTTP client merges the tested value back in), so the baseline request
+        stays realistic — exactly the convention the coordinator uses for the
+        target URL. Each field of a **POST** form becomes a ``form`` point: the
+        tested field travels in the request body, with its sibling fields kept in
+        ``body``. Results are de-duplicated by ``(url, param, location)``.
         """
-        seen: set[tuple[str, str]] = set()
-        points: list[tuple[str, str, str]] = []
+        seen: set[tuple[str, str, str]] = set()
+        points: list[InputPoint] = []
 
-        def add(url: str, param: str, value: str) -> None:
-            key = (url, param)
+        def add(point: InputPoint) -> None:
+            key = (point.url, point.param, point.location)
             if key not in seen:
                 seen.add(key)
-                points.append((url, param, value))
+                points.append(point)
 
         for link in self.links:
             parts = urlsplit(link)
@@ -93,18 +117,32 @@ class CrawlResult:
             for name, value in pairs:
                 others = [(n, v) for n, v in pairs if n != name]
                 url = parts._replace(query=urlencode(others), fragment="").geturl()
-                add(url, name, value)
+                add(InputPoint(url=url, param=name, value=value))
 
         for form in self.forms:
-            if form.method != "GET":
-                continue
-            names = list(form.fields)
-            for name in names:
-                parts = urlsplit(form.action)
-                base = dict(parse_qsl(parts.query, keep_blank_values=True))
-                base.update({n: v for n, v in form.fields.items() if n != name})
-                url = parts._replace(query=urlencode(base), fragment="").geturl()
-                add(url, name, form.fields.get(name, ""))
+            if form.method == "GET":
+                for name in form.fields:
+                    parts = urlsplit(form.action)
+                    base = dict(parse_qsl(parts.query, keep_blank_values=True))
+                    base.update({n: v for n, v in form.fields.items() if n != name})
+                    url = parts._replace(query=urlencode(base), fragment="").geturl()
+                    add(InputPoint(url=url, param=name, value=form.fields.get(name, "")))
+            else:
+                # POST (and any non-GET): the field is a request-body input. The
+                # action URL is kept as-is; sibling fields ride along in the body.
+                action = urldefrag(form.action)[0]
+                for name in form.fields:
+                    siblings = {n: v for n, v in form.fields.items() if n != name}
+                    add(
+                        InputPoint(
+                            url=action,
+                            param=name,
+                            value=form.fields.get(name, ""),
+                            method=form.method,
+                            location="form",
+                            body=siblings,
+                        )
+                    )
 
         return points
 

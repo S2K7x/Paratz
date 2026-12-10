@@ -6,12 +6,31 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-Phase 6 **v0.4 — discovery & sessions** is in progress. First slice shipped: an
-HTML crawler. Still to come this version: request bodies (form + JSON) and path
-segments as test inputs, scripted per-account login with session refresh, and
-surfacing discovered inputs in the reviewed "Threat model" plan. See D9.
+Phase 6 **v0.4 — discovery & sessions** is in progress. Shipped so far: an HTML
+crawler and **request-body (form) injection**. Still to come this version:
+JSON-body and path-segment inputs wired through discovery, feeding discovered
+object-reference parameters into IDOR, scripted per-account login with session
+refresh, and surfacing discovered inputs in the reviewed "Threat model" plan.
+See D9.
 
 ### Added
+- **Request-body injection (v0.4, second slice)** — SQL-injection testing is no
+  longer limited to query parameters. The HTTP client (`http.py`) can now carry
+  a request body (`application/x-www-form-urlencoded` via `data=`, or
+  `application/json` via `json_body=`), and the crawler turns every **POST-form**
+  field it discovers into a request-body injection point (`discovery.InputPoint`
+  carries `method`/`location`/`body`). The SQLi validator and worker gained a
+  `location` (`query` | `form` | `json`): the boolean-differential oracle is
+  identical in every location, so proof is unchanged, but a flaw reachable only
+  through a form body is now found and proven — coverage a query-only scan could
+  never reach. Findings name where the parameter lives ("SQL injection in form
+  body field 'author'") and the evidence replays the real POST. The in-process
+  test client passes a decoded body to fixtures that accept it, so the whole
+  path stays offline and deterministic; the SQLi fixture gains a body-only
+  vulnerable `/comment` endpoint and `tests/test_discovery.py` proves the
+  end-to-end POST-body case. Reflected-XSS stays query-only (its execution
+  oracle drives a GET URL). Safety controls unchanged: body requests go through
+  the same scope check, impact gate and rate limit as any other request.
 - **HTML crawler (v0.4, first slice)** — `discovery.py`. Starting from the
   target, Paratz now crawls in-scope pages (following `<a>`/`<area>` links and
   reading `<form>`s) to discover more inputs, instead of testing only the

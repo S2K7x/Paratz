@@ -4,13 +4,17 @@ It backs onto an in-memory SQLite database and exposes:
 
 - ``/item``   : VULNERABLE. Builds SQL by string formatting (numeric context).
 - ``/search`` : VULNERABLE. Builds SQL by string formatting (single-quoted
-                string context).
+                string context), value from the query string.
+- ``/comment``: VULNERABLE. Same string-context flaw, but the tainted value
+                arrives in the **request body** (a POST form field) — the input
+                v0.4 request-body injection reaches.
 - ``/safe``   : SAFE. Uses a parameterized query.
 - ``/static`` : SAFE. Returns the same body regardless of input.
 
-The app takes (method, path, query) and returns (status, body), matching the
-``InProcessApp`` contract so ``InProcessHttpClient`` can drive it with no
-sockets. It is a target to test Paratz against; it is not part of Paratz.
+The app takes (method, path, query, headers) and optionally a 5th ``body`` dict
+(the decoded POST body), returning (status, body) to match the ``InProcessApp``
+contract so ``InProcessHttpClient`` can drive it with no sockets. It is a target
+to test Paratz against; it is not part of Paratz.
 """
 
 from __future__ import annotations
@@ -49,7 +53,20 @@ def make_app():
         path: str,
         query: dict[str, str],
         headers: dict[str, str] | None = None,
+        body: dict[str, str] | None = None,
     ) -> tuple[int, str]:
+        if path == "/comment":
+            # VULNERABLE: the value comes from the POST body, not the query, and
+            # is concatenated into a single-quoted string context. Only a scan
+            # that sends a body (request-body injection) can reach this flaw.
+            raw = (body or {}).get("author", "")
+            sql = f"SELECT name FROM items WHERE name = '{raw}'"
+            try:
+                rows = conn.execute(sql).fetchall()
+            except sqlite3.Error as exc:
+                return 500, f"<html><body>SQL syntax error: {exc}</body></html>"
+            return 200, _render([r[0] for r in rows])
+
         if path == "/item":
             raw = query.get("id", "1")
             # VULNERABLE: value concatenated straight into the SQL text.

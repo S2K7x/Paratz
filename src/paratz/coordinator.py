@@ -366,20 +366,36 @@ class Coordinator:
             ).crawl([target, *mapped["endpoints"]])
             crawled_pages = len(crawl.pages)
             discovered_forms = len(crawl.forms)
-            existing = {(p.url, p.param) for p in all_points}
+            # Keyed on location too, so a body field named like a query parameter
+            # on the same URL is kept as a distinct point rather than collapsed.
+            existing = {(p.url, p.param, p.location) for p in all_points}
             added = 0
-            for url, param, value in crawl.input_points():
-                if (url, param) in existing:
+            body_points = 0
+            for ip in crawl.input_points():
+                key = (ip.url, ip.param, ip.location)
+                if key in existing:
                     continue
-                existing.add((url, param))
-                all_points.append(InjectionPoint(url=url, param=param, value=value))
+                existing.add(key)
+                all_points.append(
+                    InjectionPoint(
+                        url=ip.url,
+                        param=ip.param,
+                        value=ip.value,
+                        method=ip.method,
+                        location=ip.location,
+                        body=dict(ip.body),
+                    )
+                )
                 added += 1
+                if ip.location != "query":
+                    body_points += 1
             self.audit.record(
                 "discovery",
                 pages=crawled_pages,
                 forms=discovered_forms,
                 known_points=len(all_points) - added,
                 new_points=added,
+                body_points=body_points,
             )
 
         points = [p for p in all_points if approved(test_id("sqli", p.param))]
@@ -463,10 +479,13 @@ class Coordinator:
         # Reflected XSS: one ephemeral worker per injection point, proven by
         # in-browser execution. With the default no-op browser this stage runs
         # but proves nothing; a real browser (browser.build_browser) enables it.
+        # The execution oracle drives the headless browser over a GET URL, so
+        # only query-location points are XSS candidates; request-body fields
+        # (from discovered POST forms) are tested for SQLi but not here.
         xss_points = [
             XssPoint(url=p.url, param=p.param, value=p.value)
             for p in all_points
-            if approved(test_id("xss", p.param))
+            if p.location == "query" and approved(test_id("xss", p.param))
         ]
         self.audit.record("stage", name="xss", planned=len(xss_points))
         for xp in xss_points:

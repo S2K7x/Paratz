@@ -10,16 +10,17 @@ crawler must do.
 Pages:
 
 - ``/``       : index. Links to ``/item?id=1`` and ``/about``; a GET form to
-                ``/search`` (field ``name``); a POST form to ``/comment``; an
-                out-of-scope link to ``http://evil.test/x`` and a link to
-                ``/admin`` (both must be refused by scope, never fetched).
+                ``/search`` (field ``name``); a POST form to ``/comment``
+                (field ``author``, VULNERABLE in the body); an out-of-scope link
+                to ``http://evil.test/x`` and a link to ``/admin`` (both must be
+                refused by scope, never fetched).
 - ``/about``  : links back to ``/item?id=2`` (same endpoint shape as ``id=1``,
                 so it is recorded once, not re-crawled).
 - everything else is delegated to the SQL-injection fixture.
 
 Like the other fixtures it matches the ``InProcessApp`` contract
-``(method, path, query, headers) -> (status, body)`` and is a target to test
-Paratz against, not part of Paratz.
+``(method, path, query, headers[, body]) -> (status, body)`` and is a target to
+test Paratz against, not part of Paratz.
 """
 
 from __future__ import annotations
@@ -41,7 +42,7 @@ _INDEX = """<!doctype html>
     <input type="submit" value="Search">
   </form>
   <form action="/comment" method="post">
-    <textarea name="body"></textarea>
+    <input type="text" name="author" value="widget">
     <button type="submit">Post</button>
   </form>
 </body></html>"""
@@ -61,11 +62,12 @@ def make_app():
         path: str,
         query: dict[str, str],
         headers: dict[str, str] | None = None,
+        body: dict[str, str] | None = None,
     ) -> tuple[int, str]:
         if path == "/":
             return 200, _INDEX
         if path == "/about":
             return 200, _ABOUT
-        return inner(method, path, query, headers)
+        return inner(method, path, query, headers, body)
 
     return app
