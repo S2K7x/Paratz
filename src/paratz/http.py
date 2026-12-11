@@ -118,18 +118,23 @@ class RequestSpec:
 
     A validator proves a flaw by replaying a request with probe values in one
     parameter. v0.3 always placed that parameter in the query string of a GET.
-    v0.4 also tests **request bodies**: a parameter discovered as a POST form
-    field is injected into a form-encoded body instead. ``RequestSpec`` captures
+    v0.4 also tests **request bodies** and **URL path segments**: a parameter
+    discovered as a POST form field is injected into a form-encoded body, and a
+    resource identifier that lives in the path (e.g. the ``1`` in ``/item/1``) is
+    injected by substituting that one path segment. ``RequestSpec`` captures
     that difference once — the fixed request shape plus the *location* the tested
     parameter occupies — so every validator stays transport-agnostic and the same
-    boolean-differential / execution proof holds whether the parameter lives in
-    the query or the body.
+    boolean-differential / execution proof holds wherever the value lives.
 
     - ``location="query"``: the tested value is merged into the URL query of a
       GET; ``url`` already carries the point's sibling parameters.
     - ``location="form"``: the tested value and the form's other fields
       (``siblings``) are sent together as a form-encoded POST body, so the
       baseline request is the real form submission.
+    - ``location="path"``: the tested value replaces the path segment at
+      ``segment_index`` of ``url`` (URL-encoded), leaving the rest of the path
+      and any query string intact. This reaches REST-style identifiers
+      (``/product/5``, ``/order/00a1b2``) that never appear as a named parameter.
     """
 
     method: str
@@ -137,6 +142,9 @@ class RequestSpec:
     param: str
     location: str = "query"
     siblings: dict[str, str] = field(default_factory=dict)
+    # Which path segment the tested value occupies, for ``location="path"``.
+    # Indexes ``urlsplit(url).path.split("/")``; ``None`` for other locations.
+    segment_index: int | None = None
 
     @classmethod
     def query(cls, url: str, param: str) -> RequestSpec:
@@ -154,6 +162,26 @@ class RequestSpec:
             siblings=dict(siblings or {}),
         )
 
+    @classmethod
+    def path(cls, url: str, segment_index: int, param: str) -> RequestSpec:
+        """A GET with the tested value substituted into one URL path segment."""
+        return cls(
+            method="GET",
+            url=url,
+            param=param,
+            location="path",
+            segment_index=segment_index,
+        )
+
+    def _path_url(self, value: str) -> str:
+        """``url`` with the ``segment_index`` path segment replaced by ``value``."""
+        parts = urllib.parse.urlsplit(self.url)
+        segments = parts.path.split("/")
+        # ``quote`` with no safe chars so a probe's spaces/operators stay inside
+        # the one segment and cannot spill into the path structure or the query.
+        segments[self.segment_index] = urllib.parse.quote(value, safe="")
+        return urllib.parse.urlunsplit(parts._replace(path="/".join(segments)))
+
     def send(
         self, http: HttpClient, value: str, headers: dict[str, str] | None = None
     ) -> HttpResponse:
@@ -162,12 +190,16 @@ class RequestSpec:
             body = dict(self.siblings)
             body[self.param] = value
             return http.request(self.method, self.url, headers=headers, data=body)
+        if self.location == "path":
+            return http.request(self.method, self._path_url(value), headers=headers)
         return http.request(self.method, self.url, params={self.param: value}, headers=headers)
 
     def describe(self, value: str) -> str:
         """A one-line, honest request description for evidence and reproduction."""
         if self.location == "form":
             return f"{self.method} {self.url} [body: {self.param}={value}]"
+        if self.location == "path":
+            return f"{self.method} {self._path_url(value)} [path segment {self.segment_index}]"
         return f"{self.method} {self.url} [{self.param}={value}]"
 
 

@@ -197,6 +197,46 @@ class TestDiscoveredFormInputPoints(unittest.TestCase):
         self.assertEqual(r.body_input_points(), [])
 
 
+class TestPathInputPoints(unittest.TestCase):
+    """Identifier-shaped path segments become path injection points."""
+
+    def test_numeric_and_uuid_segments_are_candidates_route_words_are_not(self):
+        from paratz.discovery import CrawlResult
+
+        r = CrawlResult(
+            links=[
+                f"{BASE}/product/5",
+                f"{BASE}/order/00a1b2c3-d4e5",
+                f"{BASE}/about",  # a route word, not an id -> skipped
+                f"{BASE}/api/v1/users",  # all route words -> skipped
+            ]
+        )
+        got = {(u.replace(BASE, ""), p, v, i) for u, p, v, i in r.path_input_points()}
+        self.assertEqual(
+            got,
+            {
+                ("/product/5", "path[2]", "5", 2),
+                ("/order/00a1b2c3-d4e5", "path[2]", "00a1b2c3-d4e5", 2),
+            },
+        )
+
+    def test_same_path_shape_yields_one_point(self):
+        from paratz.discovery import CrawlResult
+
+        # /item/1 and /item/2 are the same endpoint shape: one point, not two.
+        r = CrawlResult(links=[f"{BASE}/item/1", f"{BASE}/item/2"])
+        points = r.path_input_points()
+        self.assertEqual(len(points), 1)
+        self.assertEqual(points[0][3], 2)
+
+    def test_query_string_is_ignored_for_path_points(self):
+        from paratz.discovery import CrawlResult
+
+        # A numeric *query* value is not a path segment; only the path counts.
+        r = CrawlResult(links=[f"{BASE}/item?id=5"])
+        self.assertEqual(r.path_input_points(), [])
+
+
 class TestCrawlExpandsCoverage(unittest.TestCase):
     """The headline property: crawling reaches a vuln a flat scan cannot."""
 
@@ -220,10 +260,12 @@ class TestCrawlExpandsCoverage(unittest.TestCase):
         self.assertGreater(result.crawled_pages, 0)
         self.assertEqual(result.discovered_forms, 2)  # the GET and the POST form
         # The index page has no parameters of its own; crawling found /item?id
-        # (query) and /search?name (GET form), and the POST form's ``body`` field
-        # (request body), so all three are now tested.
-        self.assertEqual(result.injection_points_tested, 3)
+        # (query), /search?name (GET form), the POST form's ``body`` field
+        # (request body), and the /product/1 path id (path segment), so all four
+        # are now tested.
+        self.assertEqual(result.injection_points_tested, 4)
         self.assertEqual(result.body_points_tested, 1)
+        self.assertEqual(result.path_points_tested, 1)
         reportable = [f for f in result.findings if f.is_reportable]
         self.assertTrue(reportable)
         self.assertTrue(all(f.status is Status.EXPLOITED for f in reportable))
@@ -243,6 +285,7 @@ class TestCrawlExpandsCoverage(unittest.TestCase):
         self.assertEqual(result.crawled_pages, 0)
         self.assertEqual(result.injection_points_tested, 0)
         self.assertEqual(result.body_points_tested, 0)
+        self.assertEqual(result.path_points_tested, 0)
 
     def test_without_crawl_a_flat_scan_finds_nothing_on_the_index(self):
         # An empty approved plan disables the crawl (nothing the user did not

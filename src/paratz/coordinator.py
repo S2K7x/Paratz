@@ -53,6 +53,9 @@ class RunResult:
     # SQLi points tested in a request body (discovered POST-form fields, v0.4).
     # Counted within injection_points_tested too; broken out for the report.
     body_points_tested: int = 0
+    # SQLi points tested in a URL path segment (discovered REST-style ids, v0.4).
+    # Counted within injection_points_tested too; broken out for the report.
+    path_points_tested: int = 0
     idor_probes_tested: int = 0
     xss_points_tested: int = 0
     # Discovery (v0.4): pages the crawler fetched and forms it found. A scan's
@@ -337,6 +340,9 @@ class Coordinator:
         # path, and they feed the SQLi stage only (XSS/IDOR over bodies land in
         # a later slice).
         body_points: list[InjectionPoint] = []
+        # Path-segment SQLi points (discovered REST-style ids, e.g. /item/1).
+        # Same gate and staging as body points.
+        path_points: list[InjectionPoint] = []
 
         def stopped() -> bool:
             if self.stop is None or not self.stop.is_set():
@@ -398,6 +404,18 @@ class Coordinator:
                         siblings=siblings,
                     )
                 )
+            # Discovered REST-style path identifiers become path SQLi points.
+            for url, param, value, index in crawl.path_input_points():
+                path_points.append(
+                    InjectionPoint(
+                        url=url,
+                        param=param,
+                        value=value,
+                        location="path",
+                        method="GET",
+                        segment_index=index,
+                    )
+                )
             self.audit.record(
                 "discovery",
                 pages=crawled_pages,
@@ -405,13 +423,20 @@ class Coordinator:
                 known_points=len(all_points) - added,
                 new_points=added,
                 body_points=len(body_points),
+                path_points=len(path_points),
             )
 
         # Query points are plan-selectable; body points only exist on the
         # unrestricted CLI path (approved is None), so both run here together.
         points = [p for p in all_points if approved(test_id("sqli", p.param))]
-        points += body_points
-        self.audit.record("stage", name="sqli", planned=len(points), body_points=len(body_points))
+        points += body_points + path_points
+        self.audit.record(
+            "stage",
+            name="sqli",
+            planned=len(points),
+            body_points=len(body_points),
+            path_points=len(path_points),
+        )
         for point in points:
             # Spawn a fresh worker per injection point (and per consensus run):
             # ephemeral, single objective, no state carried from the previous
@@ -536,6 +561,7 @@ class Coordinator:
         # report 0 tested, never "N tested, 0 found".
         tested = (len(points), len(probes), len(xss_points)) if exploitation else (0, 0, 0)
         body_tested = len(body_points) if exploitation else 0
+        path_tested = len(path_points) if exploitation else 0
         self.audit.record(
             "run_end",
             target=target,
@@ -544,6 +570,7 @@ class Coordinator:
             discovered_forms=discovered_forms,
             injection_points=tested[0],
             body_points=body_tested,
+            path_points=path_tested,
             idor_probes=tested[1],
             xss_points=tested[2],
             consensus_runs=self.consensus.runs,
@@ -562,6 +589,7 @@ class Coordinator:
             findings=findings,
             injection_points_tested=tested[0],
             body_points_tested=body_tested,
+            path_points_tested=path_tested,
             idor_probes_tested=tested[1],
             xss_points_tested=tested[2],
             crawled_pages=crawled_pages,

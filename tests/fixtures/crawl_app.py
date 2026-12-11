@@ -9,7 +9,9 @@ crawler must do.
 
 Pages:
 
-- ``/``       : index. Links to ``/item?id=1`` and ``/about``; a GET form to
+- ``/``       : index. Links to ``/item?id=1``, ``/product/1`` (a REST-style
+                path id, VULNERABLE through the path segment) and ``/about``;
+                a GET form to
                 ``/search`` (field ``name``); a POST form to ``/comment``
                 (field ``body``); an out-of-scope link to ``http://evil.test/x``
                 and a link to ``/admin`` (both must be refused by scope, never
@@ -36,6 +38,7 @@ _INDEX = """<!doctype html>
   <h1>Shop</h1>
   <ul>
     <li><a href="/item?id=1">Widget</a></li>
+    <li><a href="/product/1">Product 1</a></li>
     <li><a href="about">About</a></li>
     <li><a href="/admin">Admin</a></li>
     <li><a href="http://evil.test/x">Partner</a></li>

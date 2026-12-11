@@ -7,13 +7,36 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 Phase 6 **v0.4 — discovery & sessions** is in progress. Shipped so far: an HTML
-crawler (links + forms), and **request-body injection** for SQLi. Still to come
-this version: JSON bodies and path segments as test inputs, request bodies fed
-into reflected-XSS and IDOR, scripted per-account login with session refresh,
-the headless-browser crawl (JS routes, captured XHR/fetch), and surfacing
-discovered inputs in the reviewed "Threat model" plan. See D9.
+crawler (links + forms), **request-body injection** for SQLi, and
+**path-segment injection** for SQLi. Still to come this version: JSON bodies as
+test inputs, request bodies fed into reflected-XSS and IDOR, scripted per-account
+login with session refresh, the headless-browser crawl (JS routes, captured
+XHR/fetch), and surfacing discovered inputs in the reviewed "Threat model" plan.
+See D9.
 
 ### Added
+- **Path-segment injection — SQLi over REST-style ids (v0.4 slice)**. A
+  resource identifier that lives in a **URL path segment** (the `1` in
+  `/product/1`, `/order/00a1b2c3`) is now tested by substituting that one
+  segment, not only parameters in a query string or request body — reaching
+  identifiers that never appear as a named parameter. `RequestSpec` gained a
+  `path` location (one segment of the URL is replaced, URL-encoded so a probe
+  cannot spill into the path structure or query), the `SqliValidator`'s
+  boolean-differential oracle runs unchanged over it, and the crawler exposes
+  identifier-shaped path segments via `CrawlResult.path_input_points()` — only
+  numeric or hex/UUID-shaped tokens, so static route words (`product`, `api`)
+  are never probed. The coordinator feeds them into the SQLi stage (CLI path
+  only, exploitation allowed), de-duplicated by endpoint *shape* so `/item/1`
+  and `/item/2` yield one point. Headline property proven offline: a scan from a
+  parameter-less page crawls to `/product/1` and **proves SQL injection in the
+  path id** (`CWE-89`, EXPLOITED). `RunResult` gains `path_points_tested`; new
+  audit fields on `discovery`, `stage` and `run_end`; the report breaks out path
+  points. Fixture `/product/<id>` endpoint (vulnerable only via its path
+  segment) and `tests/test_path_injection.py` (8 tests), plus a
+  `TestPathInputPoints` discovery suite. JSON bodies and body
+  injection for XSS/IDOR are later slices. Safety controls unchanged: segments
+  come only from scope-checked crawl results, the worker re-authorizes before
+  testing, and a probe is confined to its one segment.
 - **Request-body injection — SQLi over POST forms (v0.4 slice)**. A parameter
   discovered as a **POST form field** is now tested in a form-encoded request
   body, not only in a query string. The `HttpClient` gained a form-encoded body

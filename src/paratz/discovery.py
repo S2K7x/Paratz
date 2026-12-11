@@ -30,6 +30,7 @@ only later, by a validator, against a field this crawl discovered.
 
 from __future__ import annotations
 
+import re
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -43,6 +44,28 @@ from .http import HttpClient, TransportError
 Authorize = Callable[[str], bool]
 # True when the run has been asked to stop (UI "Stop" / kill switch).
 ShouldStop = Callable[[], bool]
+
+# A hex/UUID-shaped identifier: hex digits and dashes, long enough not to be a
+# short routing word. Matches an object id like ``00a1b2c3`` or a UUID.
+_HEX_ID = re.compile(r"^[0-9a-fA-F][0-9a-fA-F-]{7,}$")
+
+
+def _looks_like_id(segment: str) -> bool:
+    """True when a URL path segment looks like a resource identifier.
+
+    Only identifier-shaped segments are turned into injection points: a segment
+    that is all digits (``/product/5``) or a hex/UUID-shaped token
+    (``/order/00a1b2c3``). Static route words (``product``, ``api``, ``v1``) are
+    deliberately skipped — a boolean-differential probe against a fixed route
+    name proves nothing and only spends requests, and this keeps the crawl from
+    testing every path component of every link. A pure-hex word such as ``abc``
+    is too short to match, so common words never slip through.
+    """
+    if not segment:
+        return False
+    if segment.isdigit():
+        return True
+    return bool(_HEX_ID.match(segment)) and any(c.isdigit() for c in segment)
 
 
 @dataclass
@@ -135,6 +158,36 @@ class CrawlResult:
                 seen.add(key)
                 siblings = {n: v for n, v in form.fields.items() if n != name}
                 points.append((form.action, name, form.fields.get(name, ""), siblings))
+        return points
+
+    def path_input_points(self) -> list[tuple[str, str, str, int]]:
+        """``(url, param, baseline_value, segment_index)`` tuples from path ids.
+
+        Every identifier-shaped path segment of a page the crawl fetched or a
+        link it found (see :func:`_looks_like_id`) becomes a path injection
+        point: a probe replaces that one segment while the rest of the URL is
+        kept, so REST-style identifiers (``/product/5``, ``/order/00a1b2c3``)
+        that never appear as a named parameter are reachable. The crawl itself
+        sends only ``GET``; here it just enumerates candidates — a validator
+        later substitutes probe values. De-duplicated by endpoint *shape* (the
+        path with the tested segment blanked, plus its index), so ``/item/1`` and
+        ``/item/2`` yield one point, not two.
+        """
+        seen: set[tuple[str, str, str, int]] = set()
+        points: list[tuple[str, str, str, int]] = []
+        for url in [*self.pages, *self.links]:
+            parts = urlsplit(url)
+            segments = parts.path.split("/")
+            for i, seg in enumerate(segments):
+                if not _looks_like_id(seg):
+                    continue
+                shape = segments.copy()
+                shape[i] = "{}"
+                key = (parts.scheme.lower(), parts.netloc.lower(), "/".join(shape), i)
+                if key in seen:
+                    continue
+                seen.add(key)
+                points.append((url, f"path[{i}]", seg, i))
         return points
 
 

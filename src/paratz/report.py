@@ -33,9 +33,11 @@ def to_markdown(result: RunResult) -> str:
         (
             "Starting from the target, Paratz crawled in-scope pages — following "
             "links and reading forms — to find more inputs to test. A GET form's "
-            "fields are tested in the query string and a POST form's fields in the "
-            "request body. JavaScript-built routes and captured XHR/fetch calls are "
-            "not yet followed (a later slice drives a headless browser for that)."
+            "fields are tested in the query string, a POST form's fields in the "
+            "request body, and REST-style identifiers in a URL path segment (e.g. "
+            "the `5` in `/product/5`). JavaScript-built routes and captured "
+            "XHR/fetch calls are not yet followed (a later slice drives a headless "
+            "browser for that)."
         ),
         "",
         f"- Pages fetched while crawling: {result.crawled_pages}",
@@ -58,8 +60,21 @@ def to_markdown(result: RunResult) -> str:
         "",
         f"Injection points tested: {result.injection_points_tested}"
         + (
-            f" (of which {result.body_points_tested} in a request body)"
-            if result.body_points_tested
+            " (of which "
+            + ", ".join(
+                part
+                for part in (
+                    f"{result.body_points_tested} in a request body"
+                    if result.body_points_tested
+                    else "",
+                    f"{result.path_points_tested} in a URL path segment"
+                    if result.path_points_tested
+                    else "",
+                )
+                if part
+            )
+            + ")"
+            if result.body_points_tested or result.path_points_tested
             else ""
         ),
         f"IDOR probes tested: {result.idor_probes_tested}",

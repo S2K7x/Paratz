@@ -9,6 +9,10 @@ It backs onto an in-memory SQLite database and exposes:
                 single-quoted string context). Models a form submission, so the
                 v0.4 body-injection path is proven against a field reached only
                 through a POST body.
+- ``/product/<id>``: VULNERABLE via a **URL path segment** (numeric context).
+                The id is read straight from the path and concatenated into SQL,
+                modelling a REST route, so the v0.4 path-injection slice is
+                proven against an identifier that is never a named parameter.
 - ``/safe``   : SAFE. Uses a parameterized query.
 - ``/static`` : SAFE. Returns the same body regardless of input.
 
@@ -20,6 +24,7 @@ with no sockets. It is a target to test Paratz against; not part of Paratz.
 from __future__ import annotations
 
 import sqlite3
+from urllib.parse import unquote
 
 
 def _db() -> sqlite3.Connection:
@@ -68,6 +73,19 @@ def make_app():
                 return 200, form
             raw = body.get("body", "")
             sql = f"SELECT name FROM items WHERE name = '{raw}'"
+            try:
+                rows = conn.execute(sql).fetchall()
+            except sqlite3.Error as exc:
+                return 500, f"<html><body>SQL syntax error: {exc}</body></html>"
+            return 200, _render([r[0] for r in rows])
+
+        if path.startswith("/product/"):
+            # VULNERABLE: a REST-style id taken from the URL path and
+            # concatenated into SQL. A real server decodes the path segment, so
+            # the fixture does too (``%20`` -> space), exactly as it would see a
+            # browser's request. Only reachable by substituting the path segment.
+            raw = unquote(path[len("/product/") :])
+            sql = f"SELECT name FROM items WHERE id = {raw}"
             try:
                 rows = conn.execute(sql).fetchall()
             except sqlite3.Error as exc:

@@ -28,15 +28,20 @@ class InjectionPoint:
     value: str  # the original (baseline) value of the parameter
     # Where the parameter lives in the request. v0.3 points are query parameters
     # on a GET; v0.4 adds form-body points (a discovered POST form field),
-    # carrying the form's other fields so the baseline request stays realistic.
-    location: str = "query"  # "query" | "form"
+    # carrying the form's other fields so the baseline request stays realistic,
+    # and path points (a REST-style identifier in one URL path segment).
+    location: str = "query"  # "query" | "form" | "path"
     method: str = "GET"
     siblings: dict[str, str] = field(default_factory=dict)
+    # For a path point, which path segment of ``url`` the value occupies.
+    segment_index: int | None = None
 
     def spec(self) -> RequestSpec:
         """How the validator must send a probe for this point."""
         if self.location == "form":
             return RequestSpec.form(self.url, self.param, self.siblings)
+        if self.location == "path":
+            return RequestSpec.path(self.url, self.segment_index, self.param)
         return RequestSpec.query(self.url, self.param)
 
 
@@ -147,7 +152,21 @@ class SqliAgent(Agent):
         if not result.confirmed:
             return []
 
-        where = "form field" if point.location == "form" else "parameter"
+        where = {"form": "form field", "path": "path segment"}.get(point.location, "parameter")
+        carrier = {
+            "form": "request body",
+            "path": f"path segment {point.segment_index}",
+        }.get(point.location, "query string")
+        # The location is folded into the signature so a body field, a path
+        # segment and a query parameter of the same name on the same URL stay
+        # distinct findings (and dedup never collapses two real flaws into one).
+        signature = (
+            f"sqli:{point.url}:path{point.segment_index}"
+            if point.location == "path"
+            else f"sqli:{point.url}:{point.location}:{point.param}"
+            if point.location == "form"
+            else f"sqli:{point.url}:{point.param}"
+        )
         finding = Finding(
             title=f"SQL injection in {where} '{point.param}'",
             severity=Severity.HIGH,
@@ -159,8 +178,7 @@ class SqliAgent(Agent):
             reproduction=(
                 f"Against {spec.method} {point.url}, compare the responses to "
                 f"{point.param}={point.value} (baseline), an always-true variant, "
-                f"and an always-false variant, sent in the "
-                f"{'request body' if point.location == 'form' else 'query string'}. "
+                f"and an always-false variant, sent in the {carrier}. "
                 f"Technique: {result.technique}."
             ),
             remediation=(
@@ -169,13 +187,7 @@ class SqliAgent(Agent):
                 "input validation as defence in depth."
             ),
             evidence=result.evidence,
-            # Form-body points carry the location so a body field and a query
-            # parameter of the same name on the same URL stay distinct findings.
-            signature=(
-                f"sqli:{point.url}:form:{point.param}"
-                if point.location == "form"
-                else f"sqli:{point.url}:{point.param}"
-            ),
+            signature=signature,
         )
         return [finding]
 
