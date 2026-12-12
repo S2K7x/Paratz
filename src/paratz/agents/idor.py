@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ..findings import Finding, Severity, Status
+from ..http import RequestSpec
 from ..llm.base import Role
 from ..roe import Account
 from ..validators.idor import IdorValidator
@@ -26,6 +27,19 @@ class IdorProbe:
     victim: Account
     victim_value: str  # an object the victim owns and the attacker must not read
     attacker_value: str  # an object the attacker owns (the control / baseline)
+    # Where the object reference lives in the request. v0.3 probes query
+    # parameters on a GET; v0.4 adds path points (a REST-style identifier in one
+    # URL path segment, e.g. the ``42`` in ``/api/profile/42``) discovered by the
+    # crawler, which never appears as a named parameter.
+    location: str = "query"  # "query" | "path"
+    # For a path point, which path segment of ``url`` the reference occupies.
+    segment_index: int | None = None
+
+    def spec(self) -> RequestSpec:
+        """How the validator must send a probe for this object reference."""
+        if self.location == "path":
+            return RequestSpec.path(self.url, self.segment_index, self.param)
+        return RequestSpec.query(self.url, self.param)
 
 
 class IdorAgent(Agent):
@@ -54,6 +68,7 @@ class IdorAgent(Agent):
             )
             return []
 
+        spec = probe.spec()
         validator = IdorValidator()
         result = validator.validate(
             ctx.http,
@@ -63,12 +78,14 @@ class IdorAgent(Agent):
             attacker_value=probe.attacker_value,
             victim_headers=probe.victim.headers,
             victim_value=probe.victim_value,
+            spec=spec,
         )
         ctx.audit.record(
             "validate",
             vuln_class=validator.vuln_class,
             url=probe.url,
             param=probe.param,
+            location=probe.location,
             attacker=probe.attacker.name,
             victim=probe.victim.name,
             confirmed=result.confirmed,
@@ -77,10 +94,15 @@ class IdorAgent(Agent):
         if not result.confirmed:
             return []
 
+        where = (
+            f"path segment {probe.segment_index}"
+            if probe.location == "path"
+            else f"parameter '{probe.param}'"
+        )
         finding = Finding(
             title=(
                 f"IDOR: account '{probe.attacker.name}' can read account "
-                f"'{probe.victim.name}' object via parameter '{probe.param}'"
+                f"'{probe.victim.name}' object via {where}"
             ),
             severity=Severity.HIGH,
             target=probe.url,
@@ -89,11 +111,11 @@ class IdorAgent(Agent):
             confidence=0.99,
             description=result.detail,
             reproduction=(
-                f"Authenticate as '{probe.attacker.name}' and request {probe.url} with "
-                f"{probe.param}={probe.victim_value} (an object owned by "
+                f"Authenticate as '{probe.attacker.name}' and send "
+                f"{spec.describe(probe.victim_value)} (an object owned by "
                 f"'{probe.victim.name}'). The response matches what '{probe.victim.name}' "
                 f"receives for their own object, while '{probe.attacker.name}' requesting "
-                f"their own object ({probe.param}={probe.attacker_value}) returns different "
+                f"their own object ({spec.describe(probe.attacker_value)}) returns different "
                 "content. Technique: cross-account differential."
             ),
             remediation=(
@@ -104,7 +126,13 @@ class IdorAgent(Agent):
             ),
             evidence=result.evidence,
             # Direction-independent: both attacker/victim directions of one
-            # endpoint share a signature, so dedup collapses them into one.
-            signature=f"idor:{probe.url}:{probe.param}",
+            # endpoint share a signature, so dedup collapses them into one. The
+            # location is folded in so a path-segment IDOR and a query-parameter
+            # IDOR on the same URL stay distinct findings.
+            signature=(
+                f"idor:{probe.url}:path{probe.segment_index}"
+                if probe.location == "path"
+                else f"idor:{probe.url}:{probe.param}"
+            ),
         )
         return [finding]

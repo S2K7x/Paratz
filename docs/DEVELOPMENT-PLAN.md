@@ -151,11 +151,26 @@ so static route words (`product`, `api`) are never probed, and the
 boolean-differential oracle proves it unchanged. A scan from a parameter-less
 page now proves SQL injection in a REST-style path id no query or body request
 could reach.
+Fourth slice shipped: **path-segment IDOR** — the cross-account authorization
+oracle now reaches an object reference carried in a **URL path segment** (the
+`42` in `/api/profile/42`), the REST/BOLA shape that is the project's niche, not
+only one in a query parameter. The `IdorValidator` became transport-agnostic
+over the same `RequestSpec` the SQLi validator uses (defaulting to the v0.3
+query shape), so the victim-self / attacker-self / attacker-cross differential —
+with the public-page and ownership guards intact, reproduced once — runs
+unchanged while the tested id is substituted into one path segment. The crawler's
+`path_input_points()` become attacker/victim probes with each account's real
+owned ids via `coordinator.path_idor_probes()`, and the location is folded into
+the finding signature so a path IDOR and a query IDOR on the same URL stay
+distinct. A scan from a parameter-less page now proves an unauthorized
+cross-account read through a REST-style path id (`CWE-639`), while the
+ownership-enforcing endpoint stays negative.
 Remaining v0.4 work: (a) JSON request bodies as test inputs, and request
-bodies/path segments fed into reflected-XSS and IDOR; (b) scripted per-account
-login with session refresh; (c) the headless-browser crawl (JS routes, captured
-XHR/fetch); (d) surfacing discovered inputs in the reviewed plan so the UI can
-approve them. Version stays 0.3.0 until v0.4 is complete.
+bodies/path segments fed into reflected-XSS (path/body for IDOR now done);
+(b) scripted per-account login with session refresh; (c) the headless-browser
+crawl (JS routes, captured XHR/fetch); (d) surfacing discovered inputs in the
+reviewed plan so the UI can approve them. Version stays 0.3.0 until v0.4 is
+complete.
 
 ## Phase 7 — Tests & benchmark bench (continuous from v0.2)
 Unit/integration tests; engine bench (vulnerable lab + 104 XBOW challenges, then

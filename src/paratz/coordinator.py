@@ -57,6 +57,10 @@ class RunResult:
     # Counted within injection_points_tested too; broken out for the report.
     path_points_tested: int = 0
     idor_probes_tested: int = 0
+    # IDOR probes whose object reference is a discovered URL path segment
+    # (REST-style ids, v0.4). Counted within idor_probes_tested too; broken out
+    # for the report.
+    idor_path_probes_tested: int = 0
     xss_points_tested: int = 0
     # Discovery (v0.4): pages the crawler fetched and forms it found. A scan's
     # coverage is only as good as what discovery reached.
@@ -162,6 +166,56 @@ def idor_probes(
                             victim=victim,
                             victim_value=victim_value,
                             attacker_value=attacker_value,
+                        )
+                    )
+    return probes
+
+
+def path_idor_probes(path_points: list[InjectionPoint], accounts: list[Account]) -> list[IdorProbe]:
+    """Attacker/victim probes for object references that live in a URL path.
+
+    The crawler surfaces REST-style identifiers (``/api/profile/42``) as path
+    :class:`InjectionPoint`s; this turns each into IDOR probes exactly as
+    :func:`idor_probes` does for query parameters, but substituting the tested
+    account-owned id into the point's path segment. Needs at least two accounts,
+    each declaring the object ids it owns. De-duplicated so the same endpoint
+    shape and account pair is probed once.
+    """
+    if len(accounts) < 2:
+        return []
+    probes: list[IdorProbe] = []
+    seen: set[tuple] = set()
+    for point in path_points:
+        for attacker in accounts:
+            if not attacker.owned_object_ids:
+                continue
+            attacker_value = attacker.owned_object_ids[0]
+            for victim in accounts:
+                if victim is attacker:
+                    continue
+                for victim_value in victim.owned_object_ids:
+                    if victim_value == attacker_value:
+                        continue
+                    key = (
+                        point.url,
+                        point.segment_index,
+                        attacker.name,
+                        victim.name,
+                        victim_value,
+                    )
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    probes.append(
+                        IdorProbe(
+                            url=point.url,
+                            param=point.param,
+                            attacker=attacker,
+                            victim=victim,
+                            victim_value=victim_value,
+                            attacker_value=attacker_value,
+                            location="path",
+                            segment_index=point.segment_index,
                         )
                     )
     return probes
@@ -486,7 +540,14 @@ class Coordinator:
             for p in idor_probes(target, self.roe.accounts, extra_params=extra_params)
             if approved(test_id("idor", p.param, p.attacker.name, p.victim.name))
         ]
-        self.audit.record("stage", name="idor", planned=len(probes))
+        # Path-segment IDOR over REST-style ids the crawler discovered. Like the
+        # other crawl-found points these only exist on the unrestricted CLI path
+        # (``approved is None`` — so ``path_points`` is empty under a reviewed
+        # plan); the real-id substitution and the differential oracle do the
+        # proving, so no model is trusted to create a finding.
+        path_idor = path_idor_probes(path_points, self.roe.accounts)
+        probes += path_idor
+        self.audit.record("stage", name="idor", planned=len(probes), path_probes=len(path_idor))
         for probe in probes:
 
             def detect_idor(probe: IdorProbe = probe) -> list[Finding]:
@@ -562,6 +623,7 @@ class Coordinator:
         tested = (len(points), len(probes), len(xss_points)) if exploitation else (0, 0, 0)
         body_tested = len(body_points) if exploitation else 0
         path_tested = len(path_points) if exploitation else 0
+        idor_path_tested = len(path_idor) if exploitation else 0
         self.audit.record(
             "run_end",
             target=target,
@@ -572,6 +634,7 @@ class Coordinator:
             body_points=body_tested,
             path_points=path_tested,
             idor_probes=tested[1],
+            idor_path_probes=idor_path_tested,
             xss_points=tested[2],
             consensus_runs=self.consensus.runs,
             findings=len(findings),
@@ -591,6 +654,7 @@ class Coordinator:
             body_points_tested=body_tested,
             path_points_tested=path_tested,
             idor_probes_tested=tested[1],
+            idor_path_probes_tested=idor_path_tested,
             xss_points_tested=tested[2],
             crawled_pages=crawled_pages,
             discovered_forms=discovered_forms,

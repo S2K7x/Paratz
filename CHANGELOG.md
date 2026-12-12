@@ -7,14 +7,40 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 Phase 6 **v0.4 — discovery & sessions** is in progress. Shipped so far: an HTML
-crawler (links + forms), **request-body injection** for SQLi, and
-**path-segment injection** for SQLi. Still to come this version: JSON bodies as
-test inputs, request bodies fed into reflected-XSS and IDOR, scripted per-account
-login with session refresh, the headless-browser crawl (JS routes, captured
-XHR/fetch), and surfacing discovered inputs in the reviewed "Threat model" plan.
-See D9.
+crawler (links + forms), **request-body injection** for SQLi, **path-segment
+injection** for SQLi, and **path-segment IDOR** (REST-style object references).
+Still to come this version: JSON bodies as test inputs, request bodies fed into
+reflected-XSS and IDOR, scripted per-account login with session refresh, the
+headless-browser crawl (JS routes, captured XHR/fetch), and surfacing discovered
+inputs in the reviewed "Threat model" plan. See D9.
 
 ### Added
+- **Path-segment IDOR — authorization over REST-style ids (v0.4 slice)**. The
+  cross-account IDOR oracle now reaches an object reference that lives in a
+  **URL path segment** (the `42` in `/api/profile/42`), not only one in a query
+  parameter — the shape real REST/BOLA flaws take, and the project's stated
+  niche. The `IdorValidator` became transport-agnostic (it takes the same
+  `RequestSpec` the SQLi validator does, defaulting to the v0.3 query shape), so
+  the differential experiment — victim-self vs attacker-self vs attacker-cross,
+  reproduced once, with the public-page/ownership guards intact — runs unchanged
+  while the tested id is substituted into one path segment. `IdorProbe` gained a
+  `path` location + `segment_index`; a new `coordinator.path_idor_probes()`
+  turns the crawler's `path_input_points()` into attacker/victim probes using
+  each account's real owned ids; the agent folds the location into the finding
+  title, reproduction and signature (so a path IDOR and a query IDOR on the same
+  URL stay distinct and dedup never merges two real flaws). Headline property
+  proven offline: a scan from a parameter-less index page crawls to an
+  `/api/profile/<id>` link and **proves an unauthorized cross-account read
+  through the path id** (`CWE-639`, EXPLOITED), while the ownership-enforcing
+  `/api/account/<id>` stays negative. `RunResult` gains
+  `idor_path_probes_tested`; new audit fields on `validate`, `stage` and
+  `run_end`; the report breaks out path-segment IDOR probes. Fixtures gained
+  `/api/profile/<id>` (vulnerable) and `/api/account/<id>` (safe) plus a new
+  `crawl_idor_app`, with `tests/test_path_idor.py` (11 tests). Safety controls
+  unchanged: path points come only from scope-checked crawl results (CLI path
+  only, exploitation allowed), the worker re-authorizes before testing, real
+  object ids come only from the authorized accounts, and the deterministic
+  oracle still does all the proving.
 - **Path-segment injection — SQLi over REST-style ids (v0.4 slice)**. A
   resource identifier that lives in a **URL path segment** (the `1` in
   `/product/1`, `/order/00a1b2c3`) is now tested by substituting that one

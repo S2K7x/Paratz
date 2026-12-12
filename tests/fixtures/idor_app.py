@@ -15,6 +15,12 @@ The session is carried in an ``X-Session`` request header, which the
                  otherwise 403.
 - ``/public``  : SAFE. Returns the same body for everyone (a public page); the
                  validator must NOT flag this as an IDOR.
+- ``/api/profile/<id>`` : VULNERABLE (CWE-639), but the object reference lives in
+                 a **URL path segment** (the ``<id>``), not a query parameter —
+                 the REST-style shape the v0.4 path-IDOR slice reaches. Same
+                 no-ownership-check flaw as ``/profile``.
+- ``/api/account/<id>`` : SAFE. The path-segment counterpart of ``/account``:
+                 a user may only read their own record, otherwise 403.
 
 Like the SQLi fixture, it takes (method, path, query, headers, body) and returns
 (status, body). It is a target to test Paratz against; it is not part of Paratz.
@@ -80,6 +86,29 @@ def make_app():
         if path == "/public":
             # SAFE: identical for everyone, carries no private data.
             return 200, "<html><body>Public notice, same for all visitors.</body></html>"
+
+        # REST-style endpoints: the object id is the last path segment, so the
+        # reference never appears as a named query parameter. These exercise the
+        # v0.4 path-IDOR slice.
+        if path.startswith("/api/profile/"):
+            if current is None:
+                return 401, "<html><body>Login required.</body></html>"
+            requested = path[len("/api/profile/") :]
+            if requested not in _RECORDS:
+                return 404, "<html><body>No such record.</body></html>"
+            # VULNERABLE: returns the requested record regardless of ownership.
+            return 200, _render(requested)
+
+        if path.startswith("/api/account/"):
+            if current is None:
+                return 401, "<html><body>Login required.</body></html>"
+            requested = path[len("/api/account/") :]
+            # SAFE: a user may only read their own record.
+            if requested != current:
+                return 403, "<html><body>Forbidden.</body></html>"
+            if requested not in _RECORDS:
+                return 404, "<html><body>No such record.</body></html>"
+            return 200, _render(requested)
 
         return 404, "<html><body>Not found.</body></html>"
 

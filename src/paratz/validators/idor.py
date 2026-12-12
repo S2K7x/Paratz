@@ -28,7 +28,7 @@ require the behaviour to be reproducible before it is believed.
 from __future__ import annotations
 
 from ..findings import Evidence
-from ..http import HttpClient, HttpResponse
+from ..http import HttpClient, HttpResponse, RequestSpec
 from .base import ValidationResult
 
 
@@ -57,12 +57,25 @@ class IdorValidator:
         attacker_value: str,
         victim_headers: dict[str, str],
         victim_value: str,
+        spec: RequestSpec | None = None,
     ) -> ValidationResult:
+        """Prove or refute a horizontal IDOR between two accounts.
+
+        ``spec`` says where the object reference lives in the request: by default
+        a query parameter on a GET (the v0.3 shape), but v0.4 also passes a
+        path-segment spec so a REST-style identifier (``/api/profile/42``), which
+        never appears as a named parameter, is probed by substituting that one
+        segment. The differential experiment is identical either way — it does
+        not care how the reference reaches the endpoint, only whether changing it
+        crosses an ownership boundary.
+        """
+        spec = spec or RequestSpec.query(url, param)
+
         negative = ValidationResult(
             confirmed=False,
             technique="cross-account differential",
             detail=(
-                f"No cross-account access observed for parameter {param!r}; "
+                f"No cross-account access observed for reference {param!r}; "
                 "the endpoint either enforces ownership or serves public content."
             ),
         )
@@ -70,9 +83,9 @@ class IdorValidator:
         if victim_value == attacker_value:
             return negative
 
-        victim_self = http.get(url, {param: victim_value}, victim_headers)
-        attacker_self = http.get(url, {param: attacker_value}, attacker_headers)
-        attacker_cross = http.get(url, {param: victim_value}, attacker_headers)
+        victim_self = spec.send(http, victim_value, victim_headers)
+        attacker_self = spec.send(http, attacker_value, attacker_headers)
+        attacker_cross = spec.send(http, victim_value, attacker_headers)
 
         got_victim_data = attacker_cross.status == 200 and _same(attacker_cross, victim_self)
         is_per_owner = not _same(victim_self, attacker_self)
@@ -80,7 +93,7 @@ class IdorValidator:
             return negative
 
         # Reproduce once: a real authorization flaw behaves the same way again.
-        attacker_cross_again = http.get(url, {param: victim_value}, attacker_headers)
+        attacker_cross_again = spec.send(http, victim_value, attacker_headers)
         if not _same(attacker_cross_again, victim_self):
             return negative
 
@@ -90,7 +103,7 @@ class IdorValidator:
                     f"Victim fetches own object ({param}={victim_value!r}) -> "
                     "the victim's private record"
                 ),
-                request=f"GET {url} [{param}={victim_value}] as victim",
+                request=f"{spec.describe(victim_value)} as victim",
                 response=f"HTTP {victim_self.status}, {len(victim_self.body)} bytes",
             ),
             Evidence(
@@ -98,7 +111,7 @@ class IdorValidator:
                     f"Attacker fetches own object ({param}={attacker_value!r}) -> "
                     "a different record (proves content is per-owner, not public)"
                 ),
-                request=f"GET {url} [{param}={attacker_value}] as attacker",
+                request=f"{spec.describe(attacker_value)} as attacker",
                 response=f"HTTP {attacker_self.status}, {len(attacker_self.body)} bytes",
             ),
             Evidence(
@@ -106,7 +119,7 @@ class IdorValidator:
                     f"Attacker fetches the victim's object ({param}={victim_value!r}) -> "
                     "identical to the victim's own response: unauthorized read"
                 ),
-                request=f"GET {url} [{param}={victim_value}] as attacker",
+                request=f"{spec.describe(victim_value)} as attacker",
                 response=f"HTTP {attacker_cross.status}, {len(attacker_cross.body)} bytes",
             ),
             Evidence(description="Reproduced: the cross-account read held on a second run."),
@@ -115,7 +128,7 @@ class IdorValidator:
             confirmed=True,
             technique="cross-account differential",
             detail=(
-                f"Parameter {param!r} is an insecure direct object reference: changing it "
+                f"Reference {param!r} is an insecure direct object reference: changing it "
                 f"from {attacker_value!r} to {victim_value!r} let the attacker account read "
                 "the victim account's private record (byte-for-byte identical to the "
                 "victim's own authorized response), reproducibly. The attacker's own object "
