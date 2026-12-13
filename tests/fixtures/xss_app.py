@@ -9,6 +9,10 @@ against both vulnerable and safe handling with no browser and no network:
                value (an ``">`` breakout payload escapes into markup).
 - ``/safe``  : SAFE. HTML-escapes ``q`` before reflecting it.
 - ``/static``: SAFE. Ignores input entirely.
+- ``/page/<id>``: VULNERABLE. Reflects the trailing **path segment** raw into
+                  the HTML body, modelling a REST-style route that echoes its id
+                  (the surface the crawler reaches via path injection points).
+- ``/safepage/<id>``: SAFE. HTML-escapes the trailing path segment.
 
 It returns (status, body) for (method, path, query, headers, body), matching the
 ``InProcessApp`` contract. It is a target to test Paratz against; not part of it.
@@ -17,6 +21,7 @@ It returns (status, body) for (method, path, query, headers, body), matching the
 from __future__ import annotations
 
 import html
+from urllib.parse import unquote
 
 
 def make_app():
@@ -43,6 +48,18 @@ def make_app():
 
         if path == "/static":
             return 200, "<html><body>Always the same.</body></html>"
+
+        if path.startswith("/page/"):
+            # VULNERABLE: raw reflection of the path segment into the HTML body.
+            # A real server decodes the path segment, so the payload the browser
+            # sent URL-encoded is reflected as live markup — unquote to model that.
+            seg = unquote(path[len("/page/") :])
+            return 200, f"<html><body><h1>Page {seg}</h1></body></html>"
+
+        if path.startswith("/safepage/"):
+            # SAFE: the path segment is escaped before reflection.
+            seg = unquote(path[len("/safepage/") :])
+            return 200, f"<html><body><h1>Page {html.escape(seg)}</h1></body></html>"
 
         return 404, "<html><body>Not found.</body></html>"
 

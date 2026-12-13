@@ -80,7 +80,7 @@ Small increments, each runnable. Order:
 | **v0.1** [done] | CLI + RoE + deny-by-default scope + findings model + SARIF + audit + coordinator + mapper; safe stubs (offline) | Strix, PentAGI, XBOW idea, Shannon rule |
 | **v0.2** [done] | Real coordinator + ephemeral workers; SQLi end to end with a deterministic boolean-differential validator; HTTP client (tagged, rate-limited); report. Tested offline against an in-process vulnerable fixture | XBOW (idea), Shannon |
 | **v0.3** [done] | IDOR (A/B accounts) + XSS (headless browser); consensus; dedup | RunSybil, BugBunny, XBOW |
-| **v0.4** [in progress] | **Discovery & sessions**: crawler (links, forms — **done**; JS routes, captured XHR/fetch calls via the headless browser — next); request bodies (form — **done** for SQLi; JSON, and body for XSS/IDOR — next) and path segments (**done** for SQLi) become test inputs for SQLi/XSS/IDOR; scripted login per account (username/password) with session refresh; the threat-model plan covers the new inputs | Strix, Shannon, RunSybil |
+| **v0.4** [in progress] | **Discovery & sessions**: crawler (links, forms — **done**; JS routes, captured XHR/fetch calls via the headless browser — next); request bodies (form — **done** for SQLi; JSON, and body for XSS/IDOR — next) and path segments (**done** for SQLi, IDOR and XSS) become test inputs for SQLi/XSS/IDOR; scripted login per account (username/password) with session refresh; the threat-model plan covers the new inputs | Strix, Shannon, RunSybil |
 | v0.5 | **API engine**: OpenAPI/Swagger import; authorization matrix of N roles (anonymous, user, admin, custom) × endpoints, proven by a differential validator — horizontal BOLA/IDOR and vertical privilege escalation; mass assignment; then GraphQL (introspection, per-field/per-object authorization) | Escape, RunSybil, XBOW |
 | v0.6 | GitHub Action, severity gate; fix re-test by replaying the PoC (regression: a fixed finding is re-checked on every later scan) | Shannon, Strix, Cantina |
 | v0.7 | White-box: source analysis + reconciliation with live (e.g. a mapped `/api/users/{id}` is traced to its controller, a missing authorization check becomes a test the validator proves) | Shannon, Aikido |
@@ -165,12 +165,29 @@ the finding signature so a path IDOR and a query IDOR on the same URL stay
 distinct. A scan from a parameter-less page now proves an unauthorized
 cross-account read through a REST-style path id (`CWE-639`), while the
 ownership-enforcing endpoint stays negative.
-Remaining v0.4 work: (a) JSON request bodies as test inputs, and request
-bodies/path segments fed into reflected-XSS (path/body for IDOR now done);
-(b) scripted per-account login with session refresh; (c) the headless-browser
-crawl (JS routes, captured XHR/fetch); (d) surfacing discovered inputs in the
-reviewed plan so the UI can approve them. Version stays 0.3.0 until v0.4 is
-complete.
+Fifth slice shipped: **path-segment reflected XSS** — the in-browser execution
+oracle now reaches a value carried in a **URL path segment** (the `1` in
+`/page/1`), not only one in a query parameter, the same REST-style surface the
+path-SQLi and path-IDOR slices reach. The `XssValidator` became
+transport-agnostic over the same `RequestSpec` the other validators use
+(defaulting to the v0.3 query shape), and a new `RequestSpec.browser_target()`
+turns a payload into the exact URL the headless browser must navigate —
+substituting one URL-encoded path segment for a `path` spec, merging the tested
+parameter for a `query` one, and refusing a `form` body (not reachable by a
+navigation). The proof is unchanged (a marker-only payload must actually fire,
+reproducibly — execution, not reflection), so the escaping route stays negative.
+`XssPoint` gained a `path` location + `segment_index`, the coordinator folds the
+crawler's `path_input_points()` into the XSS stage, and the location is folded
+into the finding signature so a path XSS and a query XSS on the same URL stay
+distinct. A scan from a parameter-less page now proves reflected XSS in a
+REST-style path id (`CWE-79`) no query request could reach, while the
+escaping path route stays negative.
+Remaining v0.4 work: (a) JSON request bodies as test inputs, and request bodies
+fed into reflected-XSS and IDOR (path/body for IDOR, path/query for XSS now
+done); (b) scripted per-account login with session refresh; (c) the
+headless-browser crawl (JS routes, captured XHR/fetch); (d) surfacing discovered
+inputs in the reviewed plan so the UI can approve them. Version stays 0.3.0
+until v0.4 is complete.
 
 ## Phase 7 — Tests & benchmark bench (continuous from v0.2)
 Unit/integration tests; engine bench (vulnerable lab + 104 XBOW challenges, then

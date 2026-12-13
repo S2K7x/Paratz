@@ -19,6 +19,7 @@ from dataclasses import dataclass
 
 from ..browser.base import BrowserProbe
 from ..findings import Evidence
+from ..http import RequestSpec
 from .base import ValidationResult
 
 # Placeholder the context templates carry; replaced with a per-attempt nonce.
@@ -80,18 +81,28 @@ class XssValidator:
         baseline_value: str,
         contexts: list[XssContext] | None = None,
         headers: dict[str, str] | None = None,
+        spec: RequestSpec | None = None,
     ) -> ValidationResult:
+        # The oracle is transport-agnostic: v0.3 placed the payload in a query
+        # parameter; v0.4 also reaches a REST-style path segment. ``spec`` says
+        # where the tested value goes (defaulting to the v0.3 query shape), and
+        # :meth:`RequestSpec.browser_target` turns a payload into the exact URL
+        # (and params) the browser must load — so the execution proof below is
+        # identical whichever location carried the injection.
+        spec = spec or RequestSpec.query(url, param)
         for ctx in contexts or default_contexts():
             nonce = _nonce()
             payload = ctx.template.replace(MARK, nonce)
-            first = browser.execute(url, {param: payload}, headers, nonce)
+            load_url, load_params = spec.browser_target(payload)
+            first = browser.execute(load_url, load_params, headers, nonce)
             if not first.executed:
                 continue
 
             # Reproduce with a fresh nonce: a real XSS fires again.
             nonce2 = _nonce()
             payload2 = ctx.template.replace(MARK, nonce2)
-            second = browser.execute(url, {param: payload2}, headers, nonce2)
+            load_url2, load_params2 = spec.browser_target(payload2)
+            second = browser.execute(load_url2, load_params2, headers, nonce2)
             if not second.executed:
                 continue
 
@@ -101,12 +112,12 @@ class XssValidator:
                         f"Payload in the {ctx.name!r} context executed in a headless "
                         f"browser: the injected marker fired for parameter {param!r}."
                     ),
-                    request=f"GET {url} [{param}={payload}]",
+                    request=spec.describe(payload),
                     response=f"marker {nonce} fired ({first.detail})",
                 ),
                 Evidence(
                     description="Reproduced: a second payload with a fresh marker also fired.",
-                    request=f"GET {url} [{param}={payload2}]",
+                    request=spec.describe(payload2),
                     response=f"marker {nonce2} fired ({second.detail})",
                 ),
             ]

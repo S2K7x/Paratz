@@ -17,6 +17,7 @@ import json
 from dataclasses import dataclass
 
 from ..findings import Finding, Severity, Status
+from ..http import RequestSpec
 from ..knowledge import XSS_METHODOLOGY
 from ..llm.base import Message, Role
 from ..validators.xss import XssContext, XssValidator, context_by_name, default_contexts
@@ -28,6 +29,19 @@ class XssPoint:
     url: str
     param: str
     value: str
+    # Where the injection lives in the request. v0.3 tested query parameters on a
+    # GET; v0.4 also reaches a REST-style identifier carried in one URL path
+    # segment (the ``5`` in ``/product/5``), surfaced by the crawler and never
+    # appearing as a named parameter. ``form`` (a POST body) is not browser-loadable.
+    location: str = "query"  # "query" | "path"
+    # For a path point, which path segment of ``url`` the injection occupies.
+    segment_index: int | None = None
+
+    def spec(self) -> RequestSpec:
+        """How the browser oracle must place a payload for this injection point."""
+        if self.location == "path":
+            return RequestSpec.path(self.url, self.segment_index, self.param)
+        return RequestSpec.query(self.url, self.param)
 
 
 class XssAgent(Agent):
@@ -73,37 +87,60 @@ class XssAgent(Agent):
             )
 
         validator = XssValidator()
-        result = validator.validate(ctx.browser, point.url, point.param, point.value, contexts)
+        spec = point.spec()
+        result = validator.validate(
+            ctx.browser, point.url, point.param, point.value, contexts, spec=spec
+        )
         ctx.audit.record(
             "validate",
             vuln_class=validator.vuln_class,
             url=point.url,
             param=point.param,
+            location=point.location,
             confirmed=result.confirmed,
             technique=result.technique,
         )
         if not result.confirmed:
             return []
 
+        where = (
+            f"path segment {point.segment_index}"
+            if point.location == "path"
+            else f"parameter '{point.param}'"
+        )
+        reproduction = (
+            (
+                f"Load {point.url} with path segment {point.segment_index} set to a script "
+                f"payload; it executes in a browser. Technique: {result.technique}."
+            )
+            if point.location == "path"
+            else (
+                f"Load {point.url} with {point.param} set to a script payload; it executes "
+                f"in a browser. Technique: {result.technique}."
+            )
+        )
         finding = Finding(
-            title=f"Reflected XSS in parameter '{point.param}'",
+            title=f"Reflected XSS in {where}",
             severity=Severity.HIGH,
             target=point.url,
             cwe=validator.cwe,
             status=Status.EXPLOITED,
             confidence=0.99,
             description=result.detail,
-            reproduction=(
-                f"Load {point.url} with {point.param} set to a script payload; it executes "
-                f"in a browser. Technique: {result.technique}."
-            ),
+            reproduction=reproduction,
             remediation=(
                 "Contextually output-encode untrusted data (HTML, attribute, JS, URL "
                 "encoding as appropriate); prefer safe templating that auto-escapes. Add a "
                 "Content-Security-Policy as defence in depth."
             ),
             evidence=result.evidence,
-            signature=f"xss:{point.url}:{point.param}",
+            # The location is folded in so a path-segment XSS and a query-parameter
+            # XSS on the same URL stay distinct findings.
+            signature=(
+                f"xss:{point.url}:path{point.segment_index}"
+                if point.location == "path"
+                else f"xss:{point.url}:{point.param}"
+            ),
         )
         return [finding]
 

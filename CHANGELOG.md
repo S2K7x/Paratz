@@ -8,13 +8,42 @@ All notable changes to this project are documented here. The format follows
 
 Phase 6 **v0.4 — discovery & sessions** is in progress. Shipped so far: an HTML
 crawler (links + forms), **request-body injection** for SQLi, **path-segment
-injection** for SQLi, and **path-segment IDOR** (REST-style object references).
-Still to come this version: JSON bodies as test inputs, request bodies fed into
-reflected-XSS and IDOR, scripted per-account login with session refresh, the
-headless-browser crawl (JS routes, captured XHR/fetch), and surfacing discovered
-inputs in the reviewed "Threat model" plan. See D9.
+injection** for SQLi, **path-segment IDOR** (REST-style object references), and
+**path-segment reflected XSS**. Still to come this version: JSON bodies as test
+inputs, request bodies fed into reflected-XSS and IDOR, scripted per-account
+login with session refresh, the headless-browser crawl (JS routes, captured
+XHR/fetch), and surfacing discovered inputs in the reviewed "Threat model" plan.
+See D9.
 
 ### Added
+- **Path-segment reflected XSS — execution proof over REST-style ids (v0.4
+  slice)**. The in-browser XSS oracle now reaches a value carried in a **URL
+  path segment** (the `1` in `/page/1`), not only one in a query parameter —
+  the same REST-style surface the path-SQLi and path-IDOR slices reach. The
+  `XssValidator` became transport-agnostic: it takes the same `RequestSpec` the
+  other validators do (defaulting to the v0.3 query shape), and a new
+  `RequestSpec.browser_target()` turns a payload into the exact URL (and params)
+  the headless browser must navigate — substituting the one URL-encoded path
+  segment for a `path` spec, merging the tested parameter for a `query` one, and
+  refusing a `form` body (a POST body is not reachable by a navigation). The
+  execution proof is identical whichever location carried the injection: a
+  marker-only payload must actually fire in the browser, reproducibly, so a path
+  that escapes its segment stays negative — proof is execution, not reflection.
+  `XssPoint` gained a `path` location + `segment_index`; the coordinator turns
+  the crawler's `path_input_points()` into XSS probes (CLI path only,
+  exploitation allowed); the agent folds the location into the finding title,
+  reproduction and signature, so a path XSS and a query XSS on the same URL stay
+  distinct and dedup never merges two real flaws. Headline property proven
+  offline: a scan from a parameter-less index page crawls to a `/page/<id>` link
+  and **proves cross-site scripting through the path id** (`CWE-79`, EXPLOITED),
+  while the escaping `/safepage/<id>` stays negative. New audit field `location`
+  on the XSS `validate` record and `path_points` on the XSS `stage` record.
+  Fixtures gained `/page/<id>` (vulnerable) and `/safepage/<id>` (safe) in
+  `xss_app` plus a new `crawl_xss_app`, with `tests/test_path_xss.py` (11
+  tests). Safety controls unchanged: path points come only from scope-checked
+  crawl results, the worker re-authorizes and honours the impact gate before
+  testing, the default no-op browser still proves nothing, and the deterministic
+  execution oracle does all the proving.
 - **Path-segment IDOR — authorization over REST-style ids (v0.4 slice)**. The
   cross-account IDOR oracle now reaches an object reference that lives in a
   **URL path segment** (the `42` in `/api/profile/42`), not only one in a query

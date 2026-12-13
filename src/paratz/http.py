@@ -194,6 +194,22 @@ class RequestSpec:
             return http.request(self.method, self._path_url(value), headers=headers)
         return http.request(self.method, self.url, params={self.param: value}, headers=headers)
 
+    def browser_target(self, value: str) -> tuple[str, dict[str, str]]:
+        """``(url, params)`` for loading ``value`` at this point in a browser.
+
+        A headless browser proves XSS by navigating (a ``GET``) and watching for
+        execution, so it needs the value placed into the URL itself rather than a
+        posted body. ``query`` returns the base URL plus the tested parameter to
+        merge; ``path`` returns the already-substituted URL with no params to
+        merge. ``form`` (a POST body) cannot be reached by a navigation, so it is
+        rejected — body XSS is out of scope for the browser oracle.
+        """
+        if self.location == "path":
+            return self._path_url(value), {}
+        if self.location == "query":
+            return self.url, {self.param: value}
+        raise ValueError(f"location {self.location!r} is not loadable in a browser")
+
     def describe(self, value: str) -> str:
         """A one-line, honest request description for evidence and reproduction."""
         if self.location == "form":

@@ -582,7 +582,24 @@ class Coordinator:
             for p in all_points
             if approved(test_id("xss", p.param))
         ]
-        self.audit.record("stage", name="xss", planned=len(xss_points))
+        # Discovered REST-style path identifiers also become XSS points: the
+        # browser oracle loads the URL with a payload substituted into the one
+        # path segment. Like body/path SQLi points they come only from discovery
+        # (the unrestricted scan path), so they are not plan-filtered here.
+        xss_path_points = [
+            XssPoint(
+                url=p.url,
+                param=p.param,
+                value=p.value,
+                location="path",
+                segment_index=p.segment_index,
+            )
+            for p in path_points
+        ]
+        xss_points += xss_path_points
+        self.audit.record(
+            "stage", name="xss", planned=len(xss_points), path_points=len(xss_path_points)
+        )
         for xp in xss_points:
 
             def detect_xss(xp: XssPoint = xp) -> list[Finding]:
