@@ -80,7 +80,7 @@ Small increments, each runnable. Order:
 | **v0.1** [done] | CLI + RoE + deny-by-default scope + findings model + SARIF + audit + coordinator + mapper; safe stubs (offline) | Strix, PentAGI, XBOW idea, Shannon rule |
 | **v0.2** [done] | Real coordinator + ephemeral workers; SQLi end to end with a deterministic boolean-differential validator; HTTP client (tagged, rate-limited); report. Tested offline against an in-process vulnerable fixture | XBOW (idea), Shannon |
 | **v0.3** [done] | IDOR (A/B accounts) + XSS (headless browser); consensus; dedup | RunSybil, BugBunny, XBOW |
-| **v0.4** [in progress] | **Discovery & sessions**: crawler (links, forms — **done**; JS routes, captured XHR/fetch calls via the headless browser — next); request bodies (form — **done** for SQLi; JSON, and body for XSS/IDOR — next) and path segments (**done** for SQLi, IDOR and XSS) become test inputs for SQLi/XSS/IDOR; scripted login per account (username/password) with session refresh; the threat-model plan covers the new inputs | Strix, Shannon, RunSybil |
+| **v0.4** [in progress] | **Discovery & sessions**: crawler (links, forms — **done**; JS routes, captured XHR/fetch calls via the headless browser — next); request bodies (form — **done** for SQLi and IDOR; JSON, and body for XSS — next) and path segments (**done** for SQLi, IDOR and XSS) become test inputs for SQLi/XSS/IDOR; scripted login per account (username/password) with session refresh; the threat-model plan covers the new inputs | Strix, Shannon, RunSybil |
 | v0.5 | **API engine**: OpenAPI/Swagger import; authorization matrix of N roles (anonymous, user, admin, custom) × endpoints, proven by a differential validator — horizontal BOLA/IDOR and vertical privilege escalation; mass assignment; then GraphQL (introspection, per-field/per-object authorization) | Escape, RunSybil, XBOW |
 | v0.6 | GitHub Action, severity gate; fix re-test by replaying the PoC (regression: a fixed finding is re-checked on every later scan) | Shannon, Strix, Cantina |
 | v0.7 | White-box: source analysis + reconciliation with live (e.g. a mapped `/api/users/{id}` is traced to its controller, a missing authorization check becomes a test the validator proves) | Shannon, Aikido |
@@ -182,12 +182,26 @@ into the finding signature so a path XSS and a query XSS on the same URL stay
 distinct. A scan from a parameter-less page now proves reflected XSS in a
 REST-style path id (`CWE-79`) no query request could reach, while the
 escaping path route stays negative.
+Sixth slice shipped: **request-body IDOR** — the cross-account authorization
+oracle now reaches an object reference carried in a **POST request body** (the
+`record` field a discovered form exposes), not only one in a query parameter or
+a URL path segment. The `IdorValidator` was already transport-agnostic over
+`RequestSpec`, so the victim-self / attacker-self / attacker-cross differential —
+public-page and ownership guards intact, reproduced once — runs unchanged while
+the tested id is substituted into one form-body field (the form's other fields
+replayed as siblings so the baseline stays the real submission). `IdorProbe`
+gained a `form` location (+ `siblings`); the crawler's POST-form fields
+(`body_input_points()`, already feeding body SQLi) become attacker/victim probes
+via `coordinator.body_idor_probes()`, and the location is folded into the finding
+signature (`idor:<url>:body:<param>`) so a body IDOR, a path IDOR and a query
+IDOR on the same URL stay distinct. A scan from a parameter-less page now proves
+an unauthorized cross-account read through a POST body field (`CWE-639`), while
+the ownership-enforcing endpoint stays negative.
 Remaining v0.4 work: (a) JSON request bodies as test inputs, and request bodies
-fed into reflected-XSS and IDOR (path/body for IDOR, path/query for XSS now
-done); (b) scripted per-account login with session refresh; (c) the
-headless-browser crawl (JS routes, captured XHR/fetch); (d) surfacing discovered
-inputs in the reviewed plan so the UI can approve them. Version stays 0.3.0
-until v0.4 is complete.
+fed into reflected-XSS (path/body for IDOR and path/query for XSS now done); (b)
+scripted per-account login with session refresh; (c) the headless-browser crawl
+(JS routes, captured XHR/fetch); (d) surfacing discovered inputs in the reviewed
+plan so the UI can approve them. Version stays 0.3.0 until v0.4 is complete.
 
 ## Phase 7 — Tests & benchmark bench (continuous from v0.2)
 Unit/integration tests; engine bench (vulnerable lab + 104 XBOW challenges, then
@@ -234,9 +248,9 @@ Announce end of support, final release, archive the repo, point to alternatives.
 1. **Phase 2, step 1**: baseline — scan Juice Shop and crAPI with Paratz v0.3,
    write `research/09-baseline.md` with the Phase 7 metrics.
 2. **Phase 6, v0.4**: discovery & sessions. The HTML crawler (links + forms),
-   **form-body SQLi** and **path-segment SQLi** shipped (`discovery.py`,
-   `http.RequestSpec`). Next: JSON request bodies as test inputs, then request
-   bodies and path segments fed into reflected-XSS and IDOR, then scripted login,
+   **form-body SQLi**, **path-segment SQLi/IDOR/XSS** and **form-body IDOR**
+   shipped (`discovery.py`, `http.RequestSpec`). Next: JSON request bodies as
+   test inputs, then request bodies fed into reflected-XSS, then scripted login,
    then the headless-browser crawl for JS routes and captured XHR/fetch — each
    slice tested offline against in-process fixtures, then re-scored on the
    baseline.

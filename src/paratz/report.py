@@ -79,8 +79,21 @@ def to_markdown(result: RunResult) -> str:
         ),
         f"IDOR probes tested: {result.idor_probes_tested}"
         + (
-            f" (of which {result.idor_path_probes_tested} against a URL path segment)"
-            if result.idor_path_probes_tested
+            " (of which "
+            + ", ".join(
+                part
+                for part in (
+                    f"{result.idor_path_probes_tested} against a URL path segment"
+                    if result.idor_path_probes_tested
+                    else "",
+                    f"{result.idor_body_probes_tested} against a request-body field"
+                    if result.idor_body_probes_tested
+                    else "",
+                )
+                if part
+            )
+            + ")"
+            if result.idor_path_probes_tested or result.idor_body_probes_tested
             else ""
         ),
         f"XSS points tested: {result.xss_points_tested}",

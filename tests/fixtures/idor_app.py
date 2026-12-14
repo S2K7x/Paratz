@@ -21,6 +21,12 @@ The session is carried in an ``X-Session`` request header, which the
                  no-ownership-check flaw as ``/profile``.
 - ``/api/account/<id>`` : SAFE. The path-segment counterpart of ``/account``:
                  a user may only read their own record, otherwise 403.
+- ``/api/profile-lookup`` : VULNERABLE (CWE-639), but the object reference is a
+                 **POST request-body field** (``record``), not a query parameter
+                 or path segment — the shape the v0.4 body-IDOR slice reaches.
+                 Same no-ownership-check flaw as ``/profile``.
+- ``/api/account-lookup`` : SAFE. The body-field counterpart of ``/account``:
+                 a user may only read their own record, otherwise 403.
 
 Like the SQLi fixture, it takes (method, path, query, headers, body) and returns
 (status, body). It is a target to test Paratz against; it is not part of Paratz.
@@ -103,6 +109,31 @@ def make_app():
             if current is None:
                 return 401, "<html><body>Login required.</body></html>"
             requested = path[len("/api/account/") :]
+            # SAFE: a user may only read their own record.
+            if requested != current:
+                return 403, "<html><body>Forbidden.</body></html>"
+            if requested not in _RECORDS:
+                return 404, "<html><body>No such record.</body></html>"
+            return 200, _render(requested)
+
+        # Request-body endpoints: the object id arrives as a POST form field
+        # (``record``), so the reference lives neither in the query string nor in
+        # a path segment. These exercise the v0.4 body-IDOR slice.
+        if path == "/api/profile-lookup":
+            if current is None:
+                return 401, "<html><body>Login required.</body></html>"
+            body = body or {}
+            requested = body.get("record", current)
+            if requested not in _RECORDS:
+                return 404, "<html><body>No such record.</body></html>"
+            # VULNERABLE: returns the requested record regardless of ownership.
+            return 200, _render(requested)
+
+        if path == "/api/account-lookup":
+            if current is None:
+                return 401, "<html><body>Login required.</body></html>"
+            body = body or {}
+            requested = body.get("record", current)
             # SAFE: a user may only read their own record.
             if requested != current:
                 return 403, "<html><body>Forbidden.</body></html>"

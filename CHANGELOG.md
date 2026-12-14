@@ -8,14 +8,36 @@ All notable changes to this project are documented here. The format follows
 
 Phase 6 **v0.4 — discovery & sessions** is in progress. Shipped so far: an HTML
 crawler (links + forms), **request-body injection** for SQLi, **path-segment
-injection** for SQLi, **path-segment IDOR** (REST-style object references), and
-**path-segment reflected XSS**. Still to come this version: JSON bodies as test
-inputs, request bodies fed into reflected-XSS and IDOR, scripted per-account
-login with session refresh, the headless-browser crawl (JS routes, captured
-XHR/fetch), and surfacing discovered inputs in the reviewed "Threat model" plan.
-See D9.
+injection** for SQLi, **path-segment IDOR** (REST-style object references),
+**path-segment reflected XSS**, and **request-body IDOR** (object reference in a
+POST field). Still to come this version: JSON bodies as test inputs, request
+bodies fed into reflected-XSS, scripted per-account login with session refresh,
+the headless-browser crawl (JS routes, captured XHR/fetch), and surfacing
+discovered inputs in the reviewed "Threat model" plan. See D9.
 
 ### Added
+- **Request-body IDOR — cross-account proof over a POST form field (v0.4
+  slice)**. The cross-account authorization oracle now reaches an object
+  reference carried in a **POST request body** (the `record` field in a
+  discovered form), not only one in a query parameter or a URL path segment —
+  another shape of the REST/BOLA surface that is the project's niche. The
+  `IdorValidator` was already transport-agnostic over `RequestSpec`, so the
+  victim-self / attacker-self / attacker-cross differential — with the
+  public-page and ownership guards intact, reproduced once — runs unchanged
+  while the tested id is substituted into one form-body field (the form's other
+  fields replayed as siblings so the baseline stays the real submission).
+  `IdorProbe` gained a `form` location (+ `siblings`); the crawler's POST-form
+  fields (`body_input_points()`, already feeding body SQLi) become
+  attacker/victim probes via `coordinator.body_idor_probes()` (CLI path only,
+  exploitation allowed, ≥2 accounts); the agent folds the location into the
+  finding title, reproduction and signature (`idor:<url>:body:<param>`), so a
+  body IDOR, a path IDOR and a query IDOR on the same URL stay distinct and
+  dedup never merges two real flaws. Headline property proven offline: a scan
+  from a parameter-less index page crawls to a POST form and **proves an
+  unauthorized cross-account read through the body field** (`CWE-639`,
+  EXPLOITED), while the ownership-enforcing `/api/account-lookup` stays negative.
+  New `RunResult.idor_body_probes_tested` metric (surfaced in the report), new
+  audit field `body_probes` on the IDOR `stage` and `run_end` records.
 - **Path-segment reflected XSS — execution proof over REST-style ids (v0.4
   slice)**. The in-browser XSS oracle now reaches a value carried in a **URL
   path segment** (the `1` in `/page/1`), not only one in a query parameter —
