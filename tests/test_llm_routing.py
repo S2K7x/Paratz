@@ -82,6 +82,35 @@ class TestProviderFromSpec(unittest.TestCase):
         self.assertIsInstance(p, LiteLLMProvider)
         self.assertEqual(p.api_key_env, "ANTHROPIC_API_KEY")
 
+    def test_many_providers_infer_key_env(self) -> None:
+        # Each big hosted provider the user can "power up" with maps to the env
+        # var LiteLLM reads; local prefixes stay keyless.
+        cases = {
+            "deepseek/deepseek-chat": "DEEPSEEK_API_KEY",
+            "groq/llama-3.3-70b-versatile": "GROQ_API_KEY",
+            "openrouter/z-ai/glm-4.6": "OPENROUTER_API_KEY",
+            "deepinfra/meta-llama/Llama-3.3-70B-Instruct": "DEEPINFRA_API_KEY",
+            "together_ai/Qwen/Qwen2.5-Coder-32B-Instruct": "TOGETHERAI_API_KEY",
+            "xai/grok-2": "XAI_API_KEY",
+            "zai/glm-4.6": "ZAI_API_KEY",
+        }
+        for model, env in cases.items():
+            with self.subTest(model=model):
+                p = provider_from_spec({"model": model})
+                self.assertIsInstance(p, LiteLLMProvider)
+                self.assertEqual(p.api_key_env, env)
+        # A local model still needs no key.
+        self.assertIsNone(provider_from_spec("ollama/qwen2.5-coder").api_key_env)
+
+    def test_openai_compatible_relay_takes_explicit_key_env(self) -> None:
+        # Any OpenAI-compatible endpoint works without a built-in prefix by
+        # naming its base URL and key env var explicitly.
+        p = provider_from_spec(
+            {"model": "openai/glm-4.6", "api_base": "https://api.z.ai/v1", "api_key_env": "ZAI_API_KEY"}
+        )
+        self.assertEqual(p.api_base, "https://api.z.ai/v1")
+        self.assertEqual(p.api_key_env, "ZAI_API_KEY")
+
     def test_litellm_spec_requires_model(self) -> None:
         with self.assertRaises(ValueError):
             provider_from_spec({"provider": "litellm"})
