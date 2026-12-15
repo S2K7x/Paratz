@@ -9,13 +9,32 @@ All notable changes to this project are documented here. The format follows
 Phase 6 **v0.4 — discovery & sessions** is in progress. Shipped so far: an HTML
 crawler (links + forms), **request-body injection** for SQLi, **path-segment
 injection** for SQLi, **path-segment IDOR** (REST-style object references),
-**path-segment reflected XSS**, and **request-body IDOR** (object reference in a
-POST field). Still to come this version: JSON bodies as test inputs, request
-bodies fed into reflected-XSS, scripted per-account login with session refresh,
+**path-segment reflected XSS**, **request-body IDOR** (object reference in a
+POST field), and **JSON-body SQLi**. Still to come this version: JSON bodies for
+IDOR, request bodies fed into reflected-XSS, scripted per-account login with session refresh,
 the headless-browser crawl (JS routes, captured XHR/fetch), and surfacing
 discovered inputs in the reviewed "Threat model" plan. See D9.
 
 ### Added
+- **JSON request bodies — SQLi through an `application/json` body (v0.4
+  slice)**. An API behind a single-page app accepts only a JSON body, so neither
+  a query parameter nor a form-encoded POST reaches it. `RequestSpec` gained a
+  `json` location (`RequestSpec.json(url, param, siblings)`) that sends the
+  tested value and its sibling fields as one JSON object; `HttpClient.request`
+  gained a keyword-only `json_body` (the urllib client encodes it and forces
+  `Content-Type: application/json`, keeping the traffic tag; the in-process
+  client hands the fixture the decoded object plus that header). The crawler
+  records each form's `enctype`, and a POST form declaring
+  `enctype="application/json"` (the declarative hint an SPA form gives its
+  script) now yields JSON-body points via `CrawlResult.json_input_points()`
+  instead of form-encoded ones. They feed the SQLi stage on the unrestricted
+  CLI path only, and the boolean-differential oracle proves them unchanged.
+  Findings read `SQL injection in JSON body field 'name'` with signature
+  `sqli:<url>:json:<param>`; new `RunResult.json_points_tested`, a report line,
+  and a `json_points` audit field on the `discovery`, `stage` and `run_end`
+  records. New fixtures: `/api/search` (VULNERABLE) and `/api/lookup` (SAFE,
+  parameterized) in `vulnerable_app.py`, both 415 on anything but a JSON POST,
+  and `crawl_json_app.py`, whose only route to them is two JSON-encoded forms.
 - **Request-body IDOR — cross-account proof over a POST form field (v0.4
   slice)**. The cross-account authorization oracle now reaches an object
   reference carried in a **POST request body** (the `record` field in a
