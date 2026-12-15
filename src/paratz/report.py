@@ -67,6 +67,9 @@ def to_markdown(result: RunResult) -> str:
                     f"{result.body_points_tested} in a request body"
                     if result.body_points_tested
                     else "",
+                    f"{result.json_points_tested} in a JSON request body"
+                    if result.json_points_tested
+                    else "",
                     f"{result.path_points_tested} in a URL path segment"
                     if result.path_points_tested
                     else "",
@@ -74,7 +77,7 @@ def to_markdown(result: RunResult) -> str:
                 if part
             )
             + ")"
-            if result.body_points_tested or result.path_points_tested
+            if result.body_points_tested or result.json_points_tested or result.path_points_tested
             else ""
         ),
         f"IDOR probes tested: {result.idor_probes_tested}"

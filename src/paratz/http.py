@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import abc
 import http.client
+import json
 import time
 import urllib.error
 import urllib.parse
@@ -84,6 +85,7 @@ class HttpClient(abc.ABC):
         params: dict[str, str] | None = None,
         headers: dict[str, str] | None = None,
         data: dict[str, str] | None = None,
+        json_body: dict[str, str] | None = None,
     ) -> HttpResponse:
         """Send one request.
 
@@ -91,6 +93,9 @@ class HttpClient(abc.ABC):
         a form-encoded request body (``application/x-www-form-urlencoded``) — the
         way a browser submits a POST form, and how v0.4 turns a discovered POST
         form's fields into injection points for the deterministic validators.
+        ``json_body``, when given, is sent as an ``application/json`` request
+        body instead — the shape a single-page app's API calls use. Callers pass
+        it by keyword only, so clients that predate it keep working unchanged.
         """
         raise NotImplementedError
 
@@ -131,6 +136,10 @@ class RequestSpec:
     - ``location="form"``: the tested value and the form's other fields
       (``siblings``) are sent together as a form-encoded POST body, so the
       baseline request is the real form submission.
+    - ``location="json"``: like ``form``, but the tested value and siblings are
+      sent as one JSON object (``application/json``), the body an API endpoint
+      behind a single-page app expects. A form-encoded body never reaches such
+      an endpoint, so this is a distinct transport, not a variant of ``form``.
     - ``location="path"``: the tested value replaces the path segment at
       ``segment_index`` of ``url`` (URL-encoded), leaving the rest of the path
       and any query string intact. This reaches REST-style identifiers
@@ -163,6 +172,17 @@ class RequestSpec:
         )
 
     @classmethod
+    def json(cls, url: str, param: str, siblings: dict[str, str] | None = None) -> RequestSpec:
+        """A POST with the tested parameter in a JSON object body."""
+        return cls(
+            method="POST",
+            url=url,
+            param=param,
+            location="json",
+            siblings=dict(siblings or {}),
+        )
+
+    @classmethod
     def path(cls, url: str, segment_index: int, param: str) -> RequestSpec:
         """A GET with the tested value substituted into one URL path segment."""
         return cls(
@@ -190,6 +210,10 @@ class RequestSpec:
             body = dict(self.siblings)
             body[self.param] = value
             return http.request(self.method, self.url, headers=headers, data=body)
+        if self.location == "json":
+            body = dict(self.siblings)
+            body[self.param] = value
+            return http.request(self.method, self.url, headers=headers, json_body=body)
         if self.location == "path":
             return http.request(self.method, self._path_url(value), headers=headers)
         return http.request(self.method, self.url, params={self.param: value}, headers=headers)
@@ -201,8 +225,9 @@ class RequestSpec:
         execution, so it needs the value placed into the URL itself rather than a
         posted body. ``query`` returns the base URL plus the tested parameter to
         merge; ``path`` returns the already-substituted URL with no params to
-        merge. ``form`` (a POST body) cannot be reached by a navigation, so it is
-        rejected — body XSS is out of scope for the browser oracle.
+        merge. ``form`` and ``json`` (POST bodies) cannot be reached by a
+        navigation, so they are rejected — body XSS is out of scope for the
+        browser oracle.
         """
         if self.location == "path":
             return self._path_url(value), {}
@@ -214,6 +239,9 @@ class RequestSpec:
         """A one-line, honest request description for evidence and reproduction."""
         if self.location == "form":
             return f"{self.method} {self.url} [body: {self.param}={value}]"
+        if self.location == "json":
+            shown = json.dumps({self.param: value})
+            return f"{self.method} {self.url} [json body: {shown}]"
         if self.location == "path":
             return f"{self.method} {self._path_url(value)} [path segment {self.segment_index}]"
         return f"{self.method} {self.url} [{self.param}={value}]"
@@ -255,6 +283,7 @@ class UrllibHttpClient(HttpClient):
         params: dict[str, str] | None = None,
         headers: dict[str, str] | None = None,
         data: dict[str, str] | None = None,
+        json_body: dict[str, str] | None = None,
     ) -> HttpResponse:
         if params:
             parts = urllib.parse.urlsplit(url)
@@ -270,7 +299,11 @@ class UrllibHttpClient(HttpClient):
             merged.update(headers)
         merged[TRAFFIC_TAG_HEADER] = "1"
         body: bytes | None = None
-        if data is not None:
+        if json_body is not None:
+            # A JSON object body, as a single-page app's fetch/XHR call sends.
+            body = json.dumps(json_body).encode("utf-8")
+            merged["Content-Type"] = "application/json"
+        elif data is not None:
             # A form-encoded body, exactly as a browser submits a POST form.
             body = urllib.parse.urlencode(data).encode("utf-8")
             merged.setdefault("Content-Type", "application/x-www-form-urlencoded")
@@ -295,6 +328,9 @@ class UrllibHttpClient(HttpClient):
 # is what the IDOR tests need to drive two accounts against the same endpoint;
 # ``body`` is the decoded form-encoded request body (v0.4), so a fixture can be
 # vulnerable through a POST field exactly as it is through a query parameter.
+# A JSON body (v0.4) arrives as the decoded object in ``body`` with
+# ``Content-Type: application/json`` set in ``headers``, so a fixture can accept
+# only a JSON request on an API endpoint, exactly as a real one would.
 InProcessApp = Callable[
     [str, str, dict[str, str], dict[str, str], dict[str, str]], "tuple[int, str]"
 ]
@@ -320,11 +356,18 @@ class InProcessHttpClient(HttpClient):
         params: dict[str, str] | None = None,
         headers: dict[str, str] | None = None,
         data: dict[str, str] | None = None,
+        json_body: dict[str, str] | None = None,
     ) -> HttpResponse:
         parts = urllib.parse.urlsplit(url)
         query = dict(urllib.parse.parse_qsl(parts.query, keep_blank_values=True))
         if params:
             query.update(params)
         self.request_count += 1
-        status, body = self.app(method, parts.path or "/", query, headers or {}, dict(data or {}))
+        sent_headers = dict(headers or {})
+        if json_body is not None:
+            sent_headers["Content-Type"] = "application/json"
+            payload = dict(json_body)
+        else:
+            payload = dict(data or {})
+        status, body = self.app(method, parts.path or "/", query, sent_headers, payload)
         return HttpResponse(status, body, {}, url)

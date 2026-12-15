@@ -29,8 +29,9 @@ class InjectionPoint:
     # Where the parameter lives in the request. v0.3 points are query parameters
     # on a GET; v0.4 adds form-body points (a discovered POST form field),
     # carrying the form's other fields so the baseline request stays realistic,
-    # and path points (a REST-style identifier in one URL path segment).
-    location: str = "query"  # "query" | "form" | "path"
+    # path points (a REST-style identifier in one URL path segment), and JSON
+    # points (a field of a JSON object body, as an API endpoint expects).
+    location: str = "query"  # "query" | "form" | "json" | "path"
     method: str = "GET"
     siblings: dict[str, str] = field(default_factory=dict)
     # For a path point, which path segment of ``url`` the value occupies.
@@ -40,6 +41,8 @@ class InjectionPoint:
         """How the validator must send a probe for this point."""
         if self.location == "form":
             return RequestSpec.form(self.url, self.param, self.siblings)
+        if self.location == "json":
+            return RequestSpec.json(self.url, self.param, self.siblings)
         if self.location == "path":
             return RequestSpec.path(self.url, self.segment_index, self.param)
         return RequestSpec.query(self.url, self.param)
@@ -152,9 +155,14 @@ class SqliAgent(Agent):
         if not result.confirmed:
             return []
 
-        where = {"form": "form field", "path": "path segment"}.get(point.location, "parameter")
+        where = {
+            "form": "form field",
+            "json": "JSON body field",
+            "path": "path segment",
+        }.get(point.location, "parameter")
         carrier = {
             "form": "request body",
+            "json": "JSON request body",
             "path": f"path segment {point.segment_index}",
         }.get(point.location, "query string")
         # The location is folded into the signature so a body field, a path
@@ -164,7 +172,7 @@ class SqliAgent(Agent):
             f"sqli:{point.url}:path{point.segment_index}"
             if point.location == "path"
             else f"sqli:{point.url}:{point.location}:{point.param}"
-            if point.location == "form"
+            if point.location in ("form", "json")
             else f"sqli:{point.url}:{point.param}"
         )
         finding = Finding(

@@ -24,7 +24,10 @@ The crawl is bounded (pages, depth, links and forms) so it always terminates
 and never floods a target. Both ``GET`` forms (fields become query injection
 points, via :meth:`CrawlResult.input_points`) and ``POST`` forms (fields become
 form-body injection points, via :meth:`CrawlResult.body_input_points`) feed the
-exploitation workers; the crawl itself still sends only ``GET`` — a POST is sent
+exploitation workers, and a ``POST`` form that declares
+``enctype="application/json"`` (the declarative hint a single-page app's form
+gives its script, from the W3C HTML JSON form-submission draft) yields
+JSON-body injection points instead, via :meth:`CrawlResult.json_input_points`; the crawl itself still sends only ``GET`` — a POST is sent
 only later, by a validator, against a field this crawl discovered.
 """
 
@@ -44,6 +47,8 @@ from .http import HttpClient, TransportError
 Authorize = Callable[[str], bool]
 # True when the run has been asked to stop (UI "Stop" / kill switch).
 ShouldStop = Callable[[], bool]
+
+JSON_ENCTYPE = "application/json"
 
 # A hex/UUID-shaped identifier: hex digits and dashes, long enough not to be a
 # short routing word. Matches an object id like ``00a1b2c3`` or a UUID.
@@ -82,6 +87,13 @@ class DiscoveredForm:
     action: str
     method: str
     fields: dict[str, str] = field(default_factory=dict)
+    # The declared encoding, lower-cased: ``application/x-www-form-urlencoded``
+    # (the browser default) or ``application/json`` for an API-backed form.
+    enctype: str = "application/x-www-form-urlencoded"
+
+    @property
+    def is_json(self) -> bool:
+        return self.method == "POST" and self.enctype == JSON_ENCTYPE
 
 
 @dataclass
@@ -144,12 +156,28 @@ class CrawlResult:
         realistic-baseline convention as :meth:`input_points`, moved into the
         body). The crawler never sends a POST itself — a validator sends one only
         to prove or refute a flaw in a field discovered here. De-duplicated by
-        ``(action, param)``.
+        ``(action, param)``. Forms declaring a JSON encoding are excluded; see
+        :meth:`json_input_points`.
         """
+        return self._post_points(json=False)
+
+    def json_input_points(self) -> list[tuple[str, str, str, dict[str, str]]]:
+        """``(action, param, baseline_value, siblings)`` tuples from JSON forms.
+
+        Each field of a discovered **POST** form declaring
+        ``enctype="application/json"`` becomes a JSON-body injection point: the
+        validator sends the form's fields as one JSON object with the tested
+        field replaced, which is what the API behind it actually accepts (a
+        form-encoded body would never reach it). Same shape and de-duplication
+        as :meth:`body_input_points`, which excludes these forms.
+        """
+        return self._post_points(json=True)
+
+    def _post_points(self, *, json: bool) -> list[tuple[str, str, str, dict[str, str]]]:
         seen: set[tuple[str, str]] = set()
         points: list[tuple[str, str, str, dict[str, str]]] = []
         for form in self.forms:
-            if form.method != "POST":
+            if form.method != "POST" or form.is_json != json:
                 continue
             for name in form.fields:
                 key = (form.action, name)
@@ -216,6 +244,7 @@ class _PageParser(HTMLParser):
             self._form = {
                 "action": a.get("action", "").strip(),
                 "method": "POST" if method == "POST" else "GET",
+                "enctype": (a.get("enctype") or "").strip().lower(),
                 "fields": {},
             }
         elif tag in ("input", "select", "textarea", "button") and self._form is not None:
@@ -343,12 +372,22 @@ class Crawler:
                     if action not in result.skipped_out_of_scope:
                         result.skipped_out_of_scope.append(action)
                     continue
-                sig = (action, raw["method"], tuple(sorted(raw["fields"])))
+                enctype = (
+                    JSON_ENCTYPE
+                    if raw["enctype"] == JSON_ENCTYPE
+                    else "application/x-www-form-urlencoded"
+                )
+                sig = (action, raw["method"], enctype, tuple(sorted(raw["fields"])))
                 if sig in seen_forms or len(result.forms) >= self.MAX_FORMS:
                     continue
                 seen_forms.add(sig)
                 result.forms.append(
-                    DiscoveredForm(action=action, method=raw["method"], fields=dict(raw["fields"]))
+                    DiscoveredForm(
+                        action=action,
+                        method=raw["method"],
+                        fields=dict(raw["fields"]),
+                        enctype=enctype,
+                    )
                 )
 
         self.audit.record(

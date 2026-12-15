@@ -53,6 +53,9 @@ class RunResult:
     # SQLi points tested in a request body (discovered POST-form fields, v0.4).
     # Counted within injection_points_tested too; broken out for the report.
     body_points_tested: int = 0
+    # SQLi points tested in a JSON request body (discovered POST forms declaring
+    # enctype="application/json", v0.4). Counted within injection_points_tested.
+    json_points_tested: int = 0
     # SQLi points tested in a URL path segment (discovered REST-style ids, v0.4).
     # Counted within injection_points_tested too; broken out for the report.
     path_points_tested: int = 0
@@ -445,6 +448,9 @@ class Coordinator:
         # Path-segment SQLi points (discovered REST-style ids, e.g. /item/1).
         # Same gate and staging as body points.
         path_points: list[InjectionPoint] = []
+        # JSON-body SQLi points (discovered POST forms declaring
+        # enctype="application/json"). Same gate and staging as body points.
+        json_points: list[InjectionPoint] = []
 
         def stopped() -> bool:
             if self.stop is None or not self.stop.is_set():
@@ -506,6 +512,18 @@ class Coordinator:
                         siblings=siblings,
                     )
                 )
+            # Discovered JSON-encoded POST forms become JSON-body SQLi points.
+            for action, param, value, siblings in crawl.json_input_points():
+                json_points.append(
+                    InjectionPoint(
+                        url=action,
+                        param=param,
+                        value=value,
+                        location="json",
+                        method="POST",
+                        siblings=siblings,
+                    )
+                )
             # Discovered REST-style path identifiers become path SQLi points.
             for url, param, value, index in crawl.path_input_points():
                 path_points.append(
@@ -525,18 +543,20 @@ class Coordinator:
                 known_points=len(all_points) - added,
                 new_points=added,
                 body_points=len(body_points),
+                json_points=len(json_points),
                 path_points=len(path_points),
             )
 
         # Query points are plan-selectable; body points only exist on the
         # unrestricted CLI path (approved is None), so both run here together.
         points = [p for p in all_points if approved(test_id("sqli", p.param))]
-        points += body_points + path_points
+        points += body_points + json_points + path_points
         self.audit.record(
             "stage",
             name="sqli",
             planned=len(points),
             body_points=len(body_points),
+            json_points=len(json_points),
             path_points=len(path_points),
         )
         for point in points:
@@ -700,6 +720,7 @@ class Coordinator:
         # report 0 tested, never "N tested, 0 found".
         tested = (len(points), len(probes), len(xss_points)) if exploitation else (0, 0, 0)
         body_tested = len(body_points) if exploitation else 0
+        json_tested = len(json_points) if exploitation else 0
         path_tested = len(path_points) if exploitation else 0
         idor_path_tested = len(path_idor) if exploitation else 0
         idor_body_tested = len(body_idor) if exploitation else 0
@@ -711,6 +732,7 @@ class Coordinator:
             discovered_forms=discovered_forms,
             injection_points=tested[0],
             body_points=body_tested,
+            json_points=json_tested,
             path_points=path_tested,
             idor_probes=tested[1],
             idor_path_probes=idor_path_tested,
@@ -732,6 +754,7 @@ class Coordinator:
             findings=findings,
             injection_points_tested=tested[0],
             body_points_tested=body_tested,
+            json_points_tested=json_tested,
             path_points_tested=path_tested,
             idor_probes_tested=tested[1],
             idor_path_probes_tested=idor_path_tested,
