@@ -67,6 +67,9 @@ class RunResult:
     # IDOR probes whose object reference is a discovered POST body field (v0.4).
     # Counted within idor_probes_tested too; broken out for the report.
     idor_body_probes_tested: int = 0
+    # IDOR probes whose object reference is a field of a discovered JSON request
+    # body (v0.4). Counted within idor_probes_tested too; broken out for the report.
+    idor_json_probes_tested: int = 0
     xss_points_tested: int = 0
     # Discovery (v0.4): pages the crawler fetched and forms it found. A scan's
     # coverage is only as good as what discovery reached.
@@ -265,11 +268,24 @@ def body_idor_probes(body_points: list[InjectionPoint], accounts: list[Account])
                             victim=victim,
                             victim_value=victim_value,
                             attacker_value=attacker_value,
-                            location="form",
+                            location="json" if point.location == "json" else "form",
                             siblings=point.siblings,
                         )
                     )
     return probes
+
+
+def json_idor_probes(json_points: list[InjectionPoint], accounts: list[Account]) -> list[IdorProbe]:
+    """Attacker/victim probes for object references in a JSON request body.
+
+    The crawler surfaces fields of POST forms declaring
+    ``enctype="application/json"`` as ``json`` :class:`InjectionPoint`s; this
+    turns each into IDOR probes exactly as :func:`body_idor_probes` does for
+    form-encoded fields, the account-owned id substituted into the one JSON field
+    (the form's other fields sent as sibling keys). Same two-account requirement
+    and de-duplication.
+    """
+    return body_idor_probes([p for p in json_points if p.location == "json"], accounts)
 
 
 def _parse_param_names(reply: str) -> list[str]:
@@ -622,12 +638,18 @@ class Coordinator:
         # the proving, so no model is trusted to create a finding.
         body_idor = body_idor_probes(body_points, self.roe.accounts)
         probes += body_idor
+        # JSON-field IDOR over object references in discovered JSON-encoded POST
+        # forms. Same gate as body probes (``json_points`` is empty under a
+        # reviewed plan); the differential oracle does the proving.
+        json_idor = json_idor_probes(json_points, self.roe.accounts)
+        probes += json_idor
         self.audit.record(
             "stage",
             name="idor",
             planned=len(probes),
             path_probes=len(path_idor),
             body_probes=len(body_idor),
+            json_probes=len(json_idor),
         )
         for probe in probes:
 
@@ -724,6 +746,7 @@ class Coordinator:
         path_tested = len(path_points) if exploitation else 0
         idor_path_tested = len(path_idor) if exploitation else 0
         idor_body_tested = len(body_idor) if exploitation else 0
+        idor_json_tested = len(json_idor) if exploitation else 0
         self.audit.record(
             "run_end",
             target=target,
@@ -737,6 +760,7 @@ class Coordinator:
             idor_probes=tested[1],
             idor_path_probes=idor_path_tested,
             idor_body_probes=idor_body_tested,
+            idor_json_probes=idor_json_tested,
             xss_points=tested[2],
             consensus_runs=self.consensus.runs,
             findings=len(findings),
@@ -759,6 +783,7 @@ class Coordinator:
             idor_probes_tested=tested[1],
             idor_path_probes_tested=idor_path_tested,
             idor_body_probes_tested=idor_body_tested,
+            idor_json_probes_tested=idor_json_tested,
             xss_points_tested=tested[2],
             crawled_pages=crawled_pages,
             discovered_forms=discovered_forms,

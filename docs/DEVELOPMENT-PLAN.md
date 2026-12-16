@@ -80,7 +80,7 @@ Small increments, each runnable. Order:
 | **v0.1** [done] | CLI + RoE + deny-by-default scope + findings model + SARIF + audit + coordinator + mapper; safe stubs (offline) | Strix, PentAGI, XBOW idea, Shannon rule |
 | **v0.2** [done] | Real coordinator + ephemeral workers; SQLi end to end with a deterministic boolean-differential validator; HTTP client (tagged, rate-limited); report. Tested offline against an in-process vulnerable fixture | XBOW (idea), Shannon |
 | **v0.3** [done] | IDOR (A/B accounts) + XSS (headless browser); consensus; dedup | RunSybil, BugBunny, XBOW |
-| **v0.4** [in progress] | **Discovery & sessions**: crawler (links, forms — **done**; JS routes, captured XHR/fetch calls via the headless browser — next); request bodies (form — **done** for SQLi and IDOR; JSON — **done** for SQLi; JSON for IDOR, and body for XSS — next) and path segments (**done** for SQLi, IDOR and XSS) become test inputs for SQLi/XSS/IDOR; scripted login per account (username/password) with session refresh; the threat-model plan covers the new inputs | Strix, Shannon, RunSybil |
+| **v0.4** [in progress] | **Discovery & sessions**: crawler (links, forms — **done**; JS routes, captured XHR/fetch calls via the headless browser — next); request bodies (form — **done** for SQLi and IDOR; JSON — **done** for SQLi and IDOR; body for XSS — next) and path segments (**done** for SQLi, IDOR and XSS) become test inputs for SQLi/XSS/IDOR; scripted login per account (username/password) with session refresh; the threat-model plan covers the new inputs | Strix, Shannon, RunSybil |
 | v0.5 | **API engine**: OpenAPI/Swagger import; authorization matrix of N roles (anonymous, user, admin, custom) × endpoints, proven by a differential validator — horizontal BOLA/IDOR and vertical privilege escalation; mass assignment; then GraphQL (introspection, per-field/per-object authorization) | Escape, RunSybil, XBOW |
 | v0.6 | GitHub Action, severity gate; fix re-test by replaying the PoC (regression: a fixed finding is re-checked on every later scan) | Shannon, Strix, Cantina |
 | v0.7 | White-box: source analysis + reconciliation with live (e.g. a mapped `/api/users/{id}` is traced to its controller, a missing authorization check becomes a test the validator proves) | Shannon, Aikido |
@@ -208,8 +208,18 @@ boolean-differential oracle proves them unchanged and the parameterized JSON
 endpoint stays negative. Discovery of JSON calls a script makes without such a
 form is the headless-browser crawl slice (c); OpenAPI import (v0.5) will feed
 the same `json` transport.
-Remaining v0.4 work: (a) JSON bodies for IDOR, and request bodies fed into
-reflected-XSS (path/body for IDOR, path/query for XSS and JSON for SQLi done); (b)
+Eighth slice shipped: **JSON request bodies for IDOR** — the cross-account
+differential oracle now reaches an object reference in one field of an
+`application/json` body (the `record` key a JSON-encoded form exposes), via a
+`json` location on `IdorProbe` over the same `RequestSpec.json` transport. The
+crawler's `json_input_points()` become attacker/victim probes through
+`coordinator.json_idor_probes()`, the location is folded into the signature
+(`idor:<url>:json:<param>`), and the ownership-enforcing JSON endpoint stays
+negative while the same id via query or form-encoded body proves nothing.
+Remaining v0.4 work: (a) request bodies fed into reflected-XSS (path/body/JSON
+for IDOR, path/query for XSS and body/JSON for SQLi done) — this needs a
+browser-side form submission rather than a navigation, since `browser_target()`
+cannot load a POST; (b)
 scripted per-account login with session refresh; (c) the headless-browser crawl
 (JS routes, captured XHR/fetch); (d) surfacing discovered inputs in the reviewed
 plan so the UI can approve them. Version stays 0.3.0 until v0.4 is complete.

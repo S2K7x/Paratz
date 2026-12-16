@@ -32,10 +32,13 @@ class IdorProbe:
     # URL path segment, e.g. the ``42`` in ``/api/profile/42``) and form points
     # (an object reference carried in a POST request body, e.g. ``record=42``),
     # both discovered by the crawler and neither appearing as a query parameter.
-    location: str = "query"  # "query" | "path" | "form"
+    # JSON points carry the reference in one field of an ``application/json``
+    # object body (a discovered form declaring ``enctype="application/json"``),
+    # the shape an API behind a single-page app accepts.
+    location: str = "query"  # "query" | "path" | "form" | "json"
     # For a path point, which path segment of ``url`` the reference occupies.
     segment_index: int | None = None
-    # For a form point, the form's other fields, replayed with every probe so the
+    # For a form or JSON point, the form's other fields, replayed with every probe so the
     # baseline request stays the real submission (only ``param`` is substituted).
     siblings: dict[str, str] = field(default_factory=dict)
 
@@ -45,15 +48,19 @@ class IdorProbe:
             return RequestSpec.path(self.url, self.segment_index, self.param)
         if self.location == "form":
             return RequestSpec.form(self.url, self.param, self.siblings)
+        if self.location == "json":
+            return RequestSpec.json(self.url, self.param, self.siblings)
         return RequestSpec.query(self.url, self.param)
 
 
 def _signature(probe: IdorProbe) -> str:
-    """Dedup signature; the location keeps same-URL path/body/query IDORs apart."""
+    """Dedup signature; the location keeps same-URL path/body/json/query IDORs apart."""
     if probe.location == "path":
         return f"idor:{probe.url}:path{probe.segment_index}"
     if probe.location == "form":
         return f"idor:{probe.url}:body:{probe.param}"
+    if probe.location == "json":
+        return f"idor:{probe.url}:json:{probe.param}"
     return f"idor:{probe.url}:{probe.param}"
 
 
@@ -113,6 +120,8 @@ class IdorAgent(Agent):
             where = f"path segment {probe.segment_index}"
         elif probe.location == "form":
             where = f"body field '{probe.param}'"
+        elif probe.location == "json":
+            where = f"JSON body field '{probe.param}'"
         else:
             where = f"parameter '{probe.param}'"
         finding = Finding(
@@ -143,8 +152,8 @@ class IdorAgent(Agent):
             evidence=result.evidence,
             # Direction-independent: both attacker/victim directions of one
             # endpoint share a signature, so dedup collapses them into one. The
-            # location is folded in so a path-segment, body-field and
-            # query-parameter IDOR on the same URL stay distinct findings.
+            # location is folded in so a path-segment, body-field, JSON-field
+            # and query-parameter IDOR on the same URL stay distinct findings.
             signature=_signature(probe),
         )
         return [finding]

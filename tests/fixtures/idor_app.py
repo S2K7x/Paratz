@@ -27,6 +27,12 @@ The session is carried in an ``X-Session`` request header, which the
                  Same no-ownership-check flaw as ``/profile``.
 - ``/api/account-lookup`` : SAFE. The body-field counterpart of ``/account``:
                  a user may only read their own record, otherwise 403.
+- ``/api/profile-fetch`` : VULNERABLE (CWE-639), the object reference is a field
+                 (``record``) of an **application/json request body**. Accepts
+                 only a JSON POST (else 415), like an API behind a single-page
+                 app — the shape the v0.4 JSON-IDOR slice reaches.
+- ``/api/account-fetch`` : SAFE. The JSON counterpart of ``/account``: a user may
+                 only read their own record, otherwise 403 (also 415 to non-JSON).
 
 Like the SQLi fixture, it takes (method, path, query, headers, body) and returns
 (status, body). It is a target to test Paratz against; it is not part of Paratz.
@@ -139,6 +145,24 @@ def make_app():
                 return 403, "<html><body>Forbidden.</body></html>"
             if requested not in _RECORDS:
                 return 404, "<html><body>No such record.</body></html>"
+            return 200, _render(requested)
+
+        # JSON endpoints: the object id arrives as a field of an application/json
+        # body, so neither a query parameter nor a form-encoded body reaches
+        # them. These exercise the v0.4 JSON-IDOR slice.
+        if path in ("/api/profile-fetch", "/api/account-fetch"):
+            ctype = {k.lower(): v for k, v in headers.items()}.get("content-type", "")
+            if method != "POST" or not ctype.startswith("application/json"):
+                return 415, '{"error": "expected an application/json POST body"}'
+            if current is None:
+                return 401, '{"error": "login required"}'
+            requested = str((body or {}).get("record", current))
+            # SAFE variant: a user may only read their own record.
+            if path == "/api/account-fetch" and requested != current:
+                return 403, '{"error": "forbidden"}'
+            if requested not in _RECORDS:
+                return 404, '{"error": "no such record"}'
+            # VULNERABLE variant (/api/profile-fetch): no ownership check.
             return 200, _render(requested)
 
         return 404, "<html><body>Not found.</body></html>"

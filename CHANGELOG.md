@@ -10,12 +10,30 @@ Phase 6 **v0.4 — discovery & sessions** is in progress. Shipped so far: an HTM
 crawler (links + forms), **request-body injection** for SQLi, **path-segment
 injection** for SQLi, **path-segment IDOR** (REST-style object references),
 **path-segment reflected XSS**, **request-body IDOR** (object reference in a
-POST field), and **JSON-body SQLi**. Still to come this version: JSON bodies for
-IDOR, request bodies fed into reflected-XSS, scripted per-account login with session refresh,
+POST field), **JSON-body SQLi** and **JSON-body IDOR**. Still to come this
+version: request bodies fed into reflected-XSS, scripted per-account login with session refresh,
 the headless-browser crawl (JS routes, captured XHR/fetch), and surfacing
 discovered inputs in the reviewed "Threat model" plan. See D9.
 
 ### Added
+- **JSON request bodies — IDOR through an `application/json` body (v0.4
+  slice)**. The cross-account authorization oracle now reaches an object
+  reference carried in one field of a JSON request body (`{"record": "2"}`), the
+  shape an API behind a single-page app takes and one a query or form-encoded
+  request cannot reach (the endpoint answers 415). `IdorProbe` gained a `json`
+  location whose `spec()` is `RequestSpec.json(...)`; the new
+  `coordinator.json_idor_probes()` turns the crawler's `json_input_points()`
+  (already feeding JSON SQLi) into attacker/victim probes, on the
+  exploitation-allowed CLI path only, ≥2 accounts required. Findings read
+  `... via JSON body field 'record'` with signature `idor:<url>:json:<param>`, so
+  a JSON, form-body, path and query IDOR on the same URL stay distinct. New
+  `RunResult.idor_json_probes_tested`, a report line, and a `json_probes` /
+  `idor_json_probes` audit field on the IDOR `stage` and `run_end` records.
+  Fixtures: `idor_app.py` gains `/api/profile-fetch` (VULNERABLE) and
+  `/api/account-fetch` (SAFE, ownership-enforcing), both 415 on anything but a
+  JSON POST; `crawl_json_idor_app.py` reaches them only through two
+  JSON-encoded forms. The differential oracle, guards and reproduction are
+  unchanged; the ownership-enforcing endpoint stays negative.
 - **JSON request bodies — SQLi through an `application/json` body (v0.4
   slice)**. An API behind a single-page app accepts only a JSON body, so neither
   a query parameter nor a form-encoded POST reaches it. `RequestSpec` gained a
