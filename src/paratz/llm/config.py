@@ -39,17 +39,35 @@ from .routing import RoutingProvider
 from .stub import StubProvider
 
 # Sensible default API-key environment variables, inferred from the model prefix
-# so a simple user does not have to spell them out.
+# so a simple user does not have to spell them out. These are LiteLLM's own
+# provider prefixes and the env vars LiteLLM reads; any of them can be overridden
+# per spec with an explicit ``api_key_env``. An OpenAI-compatible relay not listed
+# here is still reachable with ``{"model": "openai/<name>", "api_base": "...",
+# "api_key_env": "..."}`` — see docs/design/04-agentic-extensions.md.
 _KEY_ENV_BY_PREFIX = {
+    # Frontier hosted providers.
     "anthropic/": "ANTHROPIC_API_KEY",
     "claude-": "ANTHROPIC_API_KEY",
     "openai/": "OPENAI_API_KEY",
     "gpt-": "OPENAI_API_KEY",
     "o1": "OPENAI_API_KEY",
+    "o3": "OPENAI_API_KEY",
     "gemini/": "GEMINI_API_KEY",
-    "openrouter/": "OPENROUTER_API_KEY",
+    "xai/": "XAI_API_KEY",
     "mistral/": "MISTRAL_API_KEY",
+    "cohere/": "COHERE_API_KEY",
+    # Open-weight / aggregator relays (cheap workers, open models).
+    "openrouter/": "OPENROUTER_API_KEY",
+    "deepseek/": "DEEPSEEK_API_KEY",
     "groq/": "GROQ_API_KEY",
+    "deepinfra/": "DEEPINFRA_API_KEY",
+    "together_ai/": "TOGETHERAI_API_KEY",
+    "fireworks_ai/": "FIREWORKS_AI_API_KEY",
+    "cerebras/": "CEREBRAS_API_KEY",
+    "perplexity/": "PERPLEXITYAI_API_KEY",
+    # Z.ai (Zhipu) GLM — recommended by Strix as a strong, low-cost head model.
+    "zai/": "ZAI_API_KEY",
+    "bigmodel/": "BIGMODEL_API_KEY",
 }
 
 # Prefixes that address a local server and need no API key.
