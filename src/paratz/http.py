@@ -207,16 +207,18 @@ class RequestSpec:
     ) -> HttpResponse:
         """Replay the request with ``value`` placed at this point's location."""
         if self.location == "form":
-            body = dict(self.siblings)
-            body[self.param] = value
-            return http.request(self.method, self.url, headers=headers, data=body)
+            return http.request(self.method, self.url, headers=headers, data=self.body(value))
         if self.location == "json":
-            body = dict(self.siblings)
-            body[self.param] = value
-            return http.request(self.method, self.url, headers=headers, json_body=body)
+            return http.request(self.method, self.url, headers=headers, json_body=self.body(value))
         if self.location == "path":
             return http.request(self.method, self._path_url(value), headers=headers)
         return http.request(self.method, self.url, params={self.param: value}, headers=headers)
+
+    def body(self, value: str) -> dict[str, str]:
+        """The full body fields (siblings plus the tested one set to ``value``)."""
+        fields = dict(self.siblings)
+        fields[self.param] = value
+        return fields
 
     def browser_target(self, value: str) -> tuple[str, dict[str, str]]:
         """``(url, params)`` for loading ``value`` at this point in a browser.
@@ -226,8 +228,10 @@ class RequestSpec:
         posted body. ``query`` returns the base URL plus the tested parameter to
         merge; ``path`` returns the already-substituted URL with no params to
         merge. ``form`` and ``json`` (POST bodies) cannot be reached by a
-        navigation, so they are rejected — body XSS is out of scope for the
-        browser oracle.
+        navigation, so they are rejected here: a ``form`` body reaches the
+        browser oracle through a form submission instead
+        (:meth:`BrowserProbe.submit` with :meth:`body`), and a ``json`` body is
+        not something a browser renders as a page.
         """
         if self.location == "path":
             return self._path_url(value), {}

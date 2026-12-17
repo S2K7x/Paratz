@@ -15,3 +15,6 @@ class NoopBrowserProbe(BrowserProbe):
 
     def execute(self, url, params, headers, marker) -> BrowserResult:
         return BrowserResult(executed=False, marker=marker, detail="no browser configured")
+
+    def submit(self, url, fields, headers, marker) -> BrowserResult:
+        return BrowserResult(executed=False, marker=marker, detail="no browser configured")

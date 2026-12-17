@@ -56,5 +56,30 @@ class BrowserProbe(abc.ABC):
     ) -> BrowserResult:
         raise NotImplementedError
 
+    def submit(
+        self,
+        url: str,
+        fields: dict[str, str],
+        headers: dict[str, str] | None,
+        marker: str,
+    ) -> BrowserResult:
+        """Submit a form-encoded POST to ``url`` and report whether the marker ran.
+
+        This is how a browser reaches a value carried in a **POST form body**
+        (v0.4): a navigation is a GET and cannot carry a body, so the probe
+        submits ``fields`` (the tested field plus the form's other fields) the
+        way a user submitting the form would, then watches the response page
+        for the marker exactly as :meth:`execute` does.
+
+        Concrete, not abstract, so probes that predate it keep working: the
+        default reports non-execution with a note, which can only make the XSS
+        stage come up negative — never produce an unproven finding.
+        """
+        return BrowserResult(
+            executed=False,
+            marker=marker,
+            detail=f"{self.name} probe cannot submit a form body",
+        )
+
     def close(self) -> None:
         """Release any resources (a real browser). No-op by default."""

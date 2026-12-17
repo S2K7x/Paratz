@@ -104,7 +104,12 @@ def to_markdown(result: RunResult) -> str:
             or result.idor_json_probes_tested
             else ""
         ),
-        f"XSS points tested: {result.xss_points_tested}",
+        f"XSS points tested: {result.xss_points_tested}"
+        + (
+            f" ({result.xss_body_points_tested} in a POST request-body field)"
+            if result.xss_body_points_tested
+            else ""
+        ),
         "",
     ]
     if not result.exploitation:

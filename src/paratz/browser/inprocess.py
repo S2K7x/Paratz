@@ -66,7 +66,15 @@ class InProcessBrowserProbe(BrowserProbe):
         self.http = http
 
     def execute(self, url, params, headers, marker) -> BrowserResult:
-        resp = self.http.get(url, params, headers or {})
+        return self._detect(self.http.get(url, params, headers or {}), marker)
+
+    def submit(self, url, fields, headers, marker) -> BrowserResult:
+        # A browser submitting a POST form sends its fields form-encoded and
+        # renders the response page; model exactly that, then run the same
+        # execution check as a navigation.
+        return self._detect(self.http.post(url, dict(fields), headers=headers or {}), marker)
+
+    def _detect(self, resp, marker: str) -> BrowserResult:
         detector = _ExecutionDetector(marker)
         detector.feed(resp.body)
         return BrowserResult(

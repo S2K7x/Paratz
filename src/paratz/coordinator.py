@@ -71,6 +71,9 @@ class RunResult:
     # body (v0.4). Counted within idor_probes_tested too; broken out for the report.
     idor_json_probes_tested: int = 0
     xss_points_tested: int = 0
+    # Of which a field of a discovered POST form, submitted by the browser
+    # (v0.4). Counted within xss_points_tested too; broken out for the report.
+    xss_body_points_tested: int = 0
     # Discovery (v0.4): pages the crawler fetched and forms it found. A scan's
     # coverage is only as good as what discovery reached.
     crawled_pages: int = 0
@@ -700,8 +703,29 @@ class Coordinator:
             for p in path_points
         ]
         xss_points += xss_path_points
+        # Discovered POST-form fields also become XSS points: the browser
+        # submits the form with a payload in the one field (siblings replayed)
+        # and the execution oracle watches the rendered response. Same gate as
+        # body SQLi points (``body_points`` is empty under a reviewed plan).
+        # JSON-body points are not XSS points: a browser does not render a JSON
+        # reply as a page.
+        xss_body_points = [
+            XssPoint(
+                url=p.url,
+                param=p.param,
+                value=p.value,
+                location="form",
+                siblings=dict(p.siblings),
+            )
+            for p in body_points
+        ]
+        xss_points += xss_body_points
         self.audit.record(
-            "stage", name="xss", planned=len(xss_points), path_points=len(xss_path_points)
+            "stage",
+            name="xss",
+            planned=len(xss_points),
+            path_points=len(xss_path_points),
+            body_points=len(xss_body_points),
         )
         for xp in xss_points:
 
@@ -747,6 +771,7 @@ class Coordinator:
         idor_path_tested = len(path_idor) if exploitation else 0
         idor_body_tested = len(body_idor) if exploitation else 0
         idor_json_tested = len(json_idor) if exploitation else 0
+        xss_body_tested = len(xss_body_points) if exploitation else 0
         self.audit.record(
             "run_end",
             target=target,
@@ -762,6 +787,7 @@ class Coordinator:
             idor_body_probes=idor_body_tested,
             idor_json_probes=idor_json_tested,
             xss_points=tested[2],
+            xss_body_points=xss_body_tested,
             consensus_runs=self.consensus.runs,
             findings=len(findings),
             errors=len(errors),
@@ -785,6 +811,7 @@ class Coordinator:
             idor_body_probes_tested=idor_body_tested,
             idor_json_probes_tested=idor_json_tested,
             xss_points_tested=tested[2],
+            xss_body_points_tested=xss_body_tested,
             crawled_pages=crawled_pages,
             discovered_forms=discovered_forms,
             errors=errors,

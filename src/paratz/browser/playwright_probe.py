@@ -75,7 +75,16 @@ class PlaywrightBrowserProbe(BrowserProbe):
         if self._unavailable is not None:
             return BrowserResult(executed=False, marker=marker, detail=self._unavailable)
 
-        full_url = _with_params(url, params)
+        return self._load(_with_params(url, params), headers, marker)
+
+    def submit(self, url, fields, headers, marker) -> BrowserResult:
+        self._ensure_browser()
+        if self._unavailable is not None:
+            return BrowserResult(executed=False, marker=marker, detail=self._unavailable)
+        return self._load(url, headers, marker, form=dict(fields))
+
+    def _load(self, full_url, headers, marker, form=None) -> BrowserResult:
+        """Navigate to ``full_url`` (turned into a form POST when ``form`` is given)."""
         context = None
         try:  # pragma: no cover - requires a real browser
             context = self._browser.new_context()
@@ -84,6 +93,20 @@ class PlaywrightBrowserProbe(BrowserProbe):
             page = context.new_page()
             page.add_init_script(_INIT_SCRIPT)
             page.on("dialog", lambda d: d.dismiss())
+            if form is not None:
+                # A navigation is a GET; rewrite this one top-level request into
+                # the form-encoded POST a user's form submission would send, so
+                # the browser renders the real response page for that body.
+                # One-argument handler: Playwright passes the request as a
+                # second argument when the handler accepts one.
+                body = urlencode(form)
+
+                def as_post(route):
+                    hdrs = dict(route.request.headers)
+                    hdrs["content-type"] = "application/x-www-form-urlencoded"
+                    route.continue_(method="POST", post_data=body, headers=hdrs)
+
+                page.route(full_url, as_post, times=1)
             page.goto(full_url, timeout=self.timeout_ms, wait_until="load")
             page.wait_for_timeout(200)  # let onerror/onload microtasks settle
             fired = page.evaluate("window.__paratz_fired || []")

@@ -14,7 +14,7 @@ no model output becomes script.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from ..findings import Finding, Severity, Status
 from ..http import RequestSpec
@@ -32,13 +32,18 @@ class XssPoint:
     # Where the injection lives in the request. v0.3 tested query parameters on a
     # GET; v0.4 also reaches a REST-style identifier carried in one URL path
     # segment (the ``5`` in ``/product/5``), surfaced by the crawler and never
-    # appearing as a named parameter. ``form`` (a POST body) is not browser-loadable.
-    location: str = "query"  # "query" | "path"
+    # appearing as a named parameter, and a field of a discovered POST form
+    # (``form``), which the browser reaches by submitting the form.
+    location: str = "query"  # "query" | "path" | "form"
     # For a path point, which path segment of ``url`` the injection occupies.
     segment_index: int | None = None
+    # For a form point, the form's other fields, submitted unchanged.
+    siblings: dict[str, str] = field(default_factory=dict)
 
     def spec(self) -> RequestSpec:
         """How the browser oracle must place a payload for this injection point."""
+        if self.location == "form":
+            return RequestSpec.form(self.url, self.param, self.siblings)
         if self.location == "path":
             return RequestSpec.path(self.url, self.segment_index, self.param)
         return RequestSpec.query(self.url, self.param)
@@ -103,22 +108,25 @@ class XssAgent(Agent):
         if not result.confirmed:
             return []
 
-        where = (
-            f"path segment {point.segment_index}"
-            if point.location == "path"
-            else f"parameter '{point.param}'"
-        )
-        reproduction = (
-            (
+        technique = f"Technique: {result.technique}."
+        if point.location == "path":
+            where = f"path segment {point.segment_index}"
+            reproduction = (
                 f"Load {point.url} with path segment {point.segment_index} set to a script "
-                f"payload; it executes in a browser. Technique: {result.technique}."
+                f"payload; it executes in a browser. {technique}"
             )
-            if point.location == "path"
-            else (
+        elif point.location == "form":
+            where = f"POST body field '{point.param}'"
+            reproduction = (
+                f"Submit the POST form to {point.url} with field {point.param} set to a "
+                f"script payload; the response page executes it in a browser. {technique}"
+            )
+        else:
+            where = f"parameter '{point.param}'"
+            reproduction = (
                 f"Load {point.url} with {point.param} set to a script payload; it executes "
-                f"in a browser. Technique: {result.technique}."
+                f"in a browser. {technique}"
             )
-        )
         finding = Finding(
             title=f"Reflected XSS in {where}",
             severity=Severity.HIGH,
@@ -134,13 +142,9 @@ class XssAgent(Agent):
                 "Content-Security-Policy as defence in depth."
             ),
             evidence=result.evidence,
-            # The location is folded in so a path-segment XSS and a query-parameter
-            # XSS on the same URL stay distinct findings.
-            signature=(
-                f"xss:{point.url}:path{point.segment_index}"
-                if point.location == "path"
-                else f"xss:{point.url}:{point.param}"
-            ),
+            # The location is folded in so a path-segment, a POST-body and a
+            # query-parameter XSS on the same URL stay distinct findings.
+            signature=_signature(point),
         )
         return [finding]
 
@@ -177,6 +181,14 @@ class XssAgent(Agent):
             if len(contexts) >= self.MAX_MODEL_CONTEXTS:
                 break
         return contexts
+
+
+def _signature(point: XssPoint) -> str:
+    if point.location == "path":
+        return f"xss:{point.url}:path{point.segment_index}"
+    if point.location == "form":
+        return f"xss:{point.url}:body:{point.param}"
+    return f"xss:{point.url}:{point.param}"
 
 
 def _parse_context_names(reply: str) -> list[str]:

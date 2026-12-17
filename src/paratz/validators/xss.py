@@ -89,20 +89,32 @@ class XssValidator:
         # :meth:`RequestSpec.browser_target` turns a payload into the exact URL
         # (and params) the browser must load — so the execution proof below is
         # identical whichever location carried the injection.
+        #
+        # A POST form body (``location="form"``) cannot be reached by a
+        # navigation, so the browser *submits* the form instead — the tested
+        # field carrying the payload, the form's other fields unchanged — and
+        # the same marker check runs on the page the submission renders.
         spec = spec or RequestSpec.query(url, param)
+        if spec.location == "json":
+            raise ValueError("a JSON body is not rendered by a browser; not an XSS point")
+
+        def load(payload: str, nonce: str):
+            if spec.location == "form":
+                return browser.submit(spec.url, spec.body(payload), headers, nonce)
+            load_url, load_params = spec.browser_target(payload)
+            return browser.execute(load_url, load_params, headers, nonce)
+
         for ctx in contexts or default_contexts():
             nonce = _nonce()
             payload = ctx.template.replace(MARK, nonce)
-            load_url, load_params = spec.browser_target(payload)
-            first = browser.execute(load_url, load_params, headers, nonce)
+            first = load(payload, nonce)
             if not first.executed:
                 continue
 
             # Reproduce with a fresh nonce: a real XSS fires again.
             nonce2 = _nonce()
             payload2 = ctx.template.replace(MARK, nonce2)
-            load_url2, load_params2 = spec.browser_target(payload2)
-            second = browser.execute(load_url2, load_params2, headers, nonce2)
+            second = load(payload2, nonce2)
             if not second.executed:
                 continue
 

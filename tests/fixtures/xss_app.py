@@ -13,6 +13,11 @@ against both vulnerable and safe handling with no browser and no network:
                   the HTML body, modelling a REST-style route that echoes its id
                   (the surface the crawler reaches via path injection points).
 - ``/safepage/<id>``: SAFE. HTML-escapes the trailing path segment.
+- ``/comment``: VULNERABLE, **POST only**. Reflects the form-body field
+                ``text`` raw into the rendered page — but only for a real form
+                submission that also carries the form's ``thread`` field; a GET
+                (any query) gets 405, so no navigation can reach it.
+- ``/safecomment``: SAFE, POST only. HTML-escapes ``text``.
 
 It returns (status, body) for (method, path, query, headers, body), matching the
 ``InProcessApp`` contract. It is a target to test Paratz against; not part of it.
@@ -60,6 +65,17 @@ def make_app():
             # SAFE: the path segment is escaped before reflection.
             seg = unquote(path[len("/safepage/") :])
             return 200, f"<html><body><h1>Page {html.escape(seg)}</h1></body></html>"
+
+        if path in ("/comment", "/safecomment"):
+            if method != "POST":
+                return 405, "<html><body>Method not allowed.</body></html>"
+            form = body or {}
+            if "thread" not in form:
+                return 400, "<html><body>Missing thread.</body></html>"
+            text = form.get("text", "")
+            if path == "/safecomment":
+                text = html.escape(text)
+            return 200, f"<html><body><p>Thanks! You wrote: {text}</p></body></html>"
 
         return 404, "<html><body>Not found.</body></html>"
 

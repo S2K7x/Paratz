@@ -10,12 +10,32 @@ Phase 6 **v0.4 — discovery & sessions** is in progress. Shipped so far: an HTM
 crawler (links + forms), **request-body injection** for SQLi, **path-segment
 injection** for SQLi, **path-segment IDOR** (REST-style object references),
 **path-segment reflected XSS**, **request-body IDOR** (object reference in a
-POST field), **JSON-body SQLi** and **JSON-body IDOR**. Still to come this
-version: request bodies fed into reflected-XSS, scripted per-account login with session refresh,
+POST field), **JSON-body SQLi**, **JSON-body IDOR** and **form-body reflected
+XSS** (browser form submission). Still to come this version: scripted
+per-account login with session refresh,
 the headless-browser crawl (JS routes, captured XHR/fetch), and surfacing
 discovered inputs in the reviewed "Threat model" plan. See D9.
 
 ### Added
+- **Request bodies — reflected XSS through a POST form field (v0.4 slice)**.
+  The in-browser execution oracle now reaches a value carried in a
+  form-encoded **POST body**, which a navigation (a GET) cannot reach. A new
+  `BrowserProbe.submit(url, fields, headers, marker)` has the browser submit the
+  form — tested field carrying the marker-only payload, the form's other fields
+  replayed via the new `RequestSpec.body()` — and watches the rendered response
+  for the marker, reproducibly, exactly as for a navigation. Implemented in the
+  in-process probe (offline suite), the no-op probe (never fires) and the
+  Playwright probe (one top-level navigation rewritten into the form POST via
+  request routing; verified against a real headless Chromium in a new opt-in
+  test). The base default reports non-execution, so a probe that predates
+  `submit` can never yield an unproven finding. `XssPoint` gained a `form`
+  location (+ `siblings`); the coordinator turns the crawler's
+  `body_input_points()` into XSS points on the exploitation-allowed CLI path
+  only. Findings read `Reflected XSS in POST body field '<name>'` with signature
+  `xss:<url>:body:<param>`. New `RunResult.xss_body_points_tested`, a report
+  line, and `body_points` / `xss_body_points` audit fields. JSON bodies are
+  refused by the XSS validator: a browser does not render a JSON reply as a
+  page.
 - **JSON request bodies — IDOR through an `application/json` body (v0.4
   slice)**. The cross-account authorization oracle now reaches an object
   reference carried in one field of a JSON request body (`{"record": "2"}`), the
