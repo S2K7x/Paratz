@@ -29,10 +29,21 @@ exploitation workers, and a ``POST`` form that declares
 gives its script, from the W3C HTML JSON form-submission draft) yields
 JSON-body injection points instead, via :meth:`CrawlResult.json_input_points`; the crawl itself still sends only ``GET`` — a POST is sent
 only later, by a validator, against a field this crawl discovered.
+
+**Headless-browser crawl.** When the crawler is given a :class:`BrowserProbe`,
+each fetched page that carries a script is also *rendered*
+(:meth:`BrowserProbe.render`): the links present after scripts ran and the
+XHR/fetch calls the page made become discovered inputs exactly like static ones
+— a captured ``GET`` is a link (its query and path ids become points), a
+captured ``POST`` with a JSON or form-encoded body becomes a discovered form of
+that encoding. The probe sends only ``GET``/``HEAD`` while rendering and refuses
+anything out of scope, so rendering keeps the crawl read-only: a ``POST`` a page
+fires on load is recorded, never sent.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from collections import deque
 from collections.abc import Callable
@@ -41,6 +52,7 @@ from html.parser import HTMLParser
 from urllib.parse import parse_qsl, urldefrag, urlencode, urljoin, urlsplit
 
 from .audit import AuditLog
+from .browser.base import BrowserProbe, CapturedRequest
 from .http import HttpClient, TransportError
 
 # A scope check: True when a full URL is inside the authorized target.
@@ -90,6 +102,9 @@ class DiscoveredForm:
     # The declared encoding, lower-cased: ``application/x-www-form-urlencoded``
     # (the browser default) or ``application/json`` for an API-backed form.
     enctype: str = "application/x-www-form-urlencoded"
+    # ``html`` for a <form> in the markup, ``browser`` for a request body a
+    # page's script sent (captured by the headless-browser crawl).
+    source: str = "html"
 
     @property
     def is_json(self) -> bool:
@@ -104,6 +119,11 @@ class CrawlResult:
     skipped_out_of_scope: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)  # fetches that failed (network)
     requests: int = 0
+    # Headless-browser crawl: pages rendered, XHR/fetch calls captured, and of
+    # those the non-GET calls held back (recorded, never sent).
+    rendered_pages: list[str] = field(default_factory=list)
+    captured_requests: int = 0
+    held_back_requests: int = 0
 
     def input_points(self) -> list[tuple[str, str, str]]:
         """``(url, param, baseline_value)`` triples this crawl turned up.
@@ -219,6 +239,48 @@ class CrawlResult:
         return points
 
 
+def _form_from_request(req: CapturedRequest) -> DiscoveredForm | None:
+    """A discovered POST form from a captured script request with a usable body.
+
+    A JSON body must be one flat object of scalar values; a form-encoded body
+    is split into its fields. Anything else (other methods, nested JSON,
+    binary or empty bodies) yields nothing — fewer inputs, never a guessed one.
+    """
+    if req.method != "POST" or not req.body:
+        return None
+    ctype = req.content_type.split(";")[0].strip().lower()
+    fields: dict[str, str] = {}
+    if ctype == JSON_ENCTYPE:
+        try:
+            data = json.loads(req.body)
+        except ValueError:
+            return None
+        if not isinstance(data, dict) or not data:
+            return None
+        for key, value in data.items():
+            if isinstance(value, bool):
+                fields[str(key)] = "true" if value else "false"
+            elif isinstance(value, (str, int, float)):
+                fields[str(key)] = str(value)
+            else:
+                return None
+        enctype = JSON_ENCTYPE
+    elif ctype == "application/x-www-form-urlencoded":
+        fields = dict(parse_qsl(req.body, keep_blank_values=True))
+        if not fields:
+            return None
+        enctype = ctype
+    else:
+        return None
+    return DiscoveredForm(
+        action=urldefrag(req.url)[0],
+        method="POST",
+        fields=fields,
+        enctype=enctype,
+        source="browser",
+    )
+
+
 class _PageParser(HTMLParser):
     """Pulls navigable links and forms out of one page's HTML.
 
@@ -279,6 +341,7 @@ class Crawler:
     MAX_LINKS = 500  # distinct links recorded (bounds memory)
     MAX_FORMS = 200
     MAX_BODY = 2_000_000  # chars of HTML parsed per page
+    MAX_RENDERS = 20  # pages rendered by the headless browser
 
     def __init__(
         self,
@@ -290,6 +353,7 @@ class Crawler:
         should_stop: ShouldStop | None = None,
         max_pages: int | None = None,
         max_depth: int | None = None,
+        browser: BrowserProbe | None = None,
     ):
         self.http = http
         self.authorize = authorize
@@ -298,6 +362,8 @@ class Crawler:
         self.should_stop = should_stop or (lambda: False)
         self.max_pages = self.MAX_PAGES if max_pages is None else max_pages
         self.max_depth = self.MAX_DEPTH if max_depth is None else max_depth
+        # Optional headless browser for the JS-aware part of the crawl.
+        self.browser = browser
 
     @staticmethod
     def _visit_key(url: str) -> tuple:
@@ -347,17 +413,17 @@ class Crawler:
             parser = _PageParser()
             parser.feed(resp.body[: self.MAX_BODY])
 
-            for href in parser.hrefs:
-                target = urldefrag(urljoin(url, href))[0]
+            def follow(target: str, depth: int = depth) -> None:
+                target = urldefrag(target)[0]
                 if not target:
-                    continue
+                    return
                 parts = urlsplit(target)
                 if parts.scheme.lower() not in ("http", "https"):
-                    continue  # mailto:, tel:, javascript:, data:, ...
+                    return  # mailto:, tel:, javascript:, data:, ...
                 if not self.authorize(target):
                     if target not in result.skipped_out_of_scope:
                         result.skipped_out_of_scope.append(target)
-                    continue
+                    return
                 if target not in recorded_links and len(result.links) < self.MAX_LINKS:
                     recorded_links.add(target)
                     result.links.append(target)
@@ -366,29 +432,75 @@ class Crawler:
                     visited.add(key)
                     queue.append((target, depth + 1))
 
+            def add_form(form: DiscoveredForm) -> None:
+                if not self.authorize(form.action):
+                    if form.action not in result.skipped_out_of_scope:
+                        result.skipped_out_of_scope.append(form.action)
+                    return
+                sig = (form.action, form.method, form.enctype, tuple(sorted(form.fields)))
+                if sig in seen_forms or len(result.forms) >= self.MAX_FORMS:
+                    return
+                seen_forms.add(sig)
+                result.forms.append(form)
+
+            for href in parser.hrefs:
+                follow(urljoin(url, href))
+
             for raw in parser.forms:
-                action = urldefrag(urljoin(url, raw["action"] or url))[0]
-                if not self.authorize(action):
-                    if action not in result.skipped_out_of_scope:
-                        result.skipped_out_of_scope.append(action)
-                    continue
                 enctype = (
                     JSON_ENCTYPE
                     if raw["enctype"] == JSON_ENCTYPE
                     else "application/x-www-form-urlencoded"
                 )
-                sig = (action, raw["method"], enctype, tuple(sorted(raw["fields"])))
-                if sig in seen_forms or len(result.forms) >= self.MAX_FORMS:
-                    continue
-                seen_forms.add(sig)
-                result.forms.append(
+                add_form(
                     DiscoveredForm(
-                        action=action,
+                        action=urldefrag(urljoin(url, raw["action"] or url))[0],
                         method=raw["method"],
                         fields=dict(raw["fields"]),
                         enctype=enctype,
                     )
                 )
+
+            # Headless-browser crawl: render pages that carry a script so the
+            # links it builds and the XHR/fetch calls it makes are discovered.
+            if (
+                self.browser is not None
+                and len(result.rendered_pages) < self.MAX_RENDERS
+                and "<script" in resp.body[: self.MAX_BODY].lower()
+                and not self.should_stop()
+            ):
+                try:
+                    capture = self.browser.render(url, self.headers, self.authorize)
+                except TransportError as exc:
+                    self.audit.record("crawl_error", url=url, error=str(exc))
+                    result.errors.append(f"{url} (render): {exc}")
+                    capture = None
+                if capture is not None and capture.rendered:
+                    result.rendered_pages.append(url)
+                    held = sum(1 for r in capture.requests if not r.sent)
+                    result.captured_requests += len(capture.requests)
+                    result.held_back_requests += held
+                    for blocked in capture.blocked:
+                        if blocked not in result.skipped_out_of_scope:
+                            result.skipped_out_of_scope.append(blocked)
+                    for link in capture.links:
+                        follow(urljoin(url, link))
+                    for req in capture.requests:
+                        if req.method in ("GET", "HEAD"):
+                            follow(req.url)
+                            continue
+                        form = _form_from_request(req)
+                        if form is not None:
+                            add_form(form)
+                    # Counts and URLs only: a captured body may carry data.
+                    self.audit.record(
+                        "browser_render",
+                        url=url,
+                        links=len(capture.links),
+                        requests=len(capture.requests),
+                        held_back=held,
+                        blocked=len(capture.blocked),
+                    )
 
         self.audit.record(
             "crawl_done",
@@ -398,5 +510,8 @@ class Crawler:
             forms=len(result.forms),
             skipped_out_of_scope=len(result.skipped_out_of_scope),
             errors=len(result.errors),
+            rendered=len(result.rendered_pages),
+            captured_requests=result.captured_requests,
+            held_back=result.held_back_requests,
         )
         return result

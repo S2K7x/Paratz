@@ -79,6 +79,10 @@ class RunResult:
     # coverage is only as good as what discovery reached.
     crawled_pages: int = 0
     discovered_forms: int = 0
+    # Headless-browser crawl (v0.4): pages rendered and XHR/fetch calls their
+    # scripts made (non-GET calls are recorded, never sent while crawling).
+    rendered_pages: int = 0
+    captured_requests: int = 0
     # Sessions (v0.4): accounts Paratz logged in itself (scripted login) and
     # how many times an expired session was refreshed by logging in again.
     accounts_logged_in: int = 0
@@ -464,6 +468,8 @@ class Coordinator:
         not_tested = {"count": 0, "announced": 0}
         crawled_pages = 0
         discovered_forms = 0
+        rendered_pages = 0
+        captured_requests = 0
         # Request-body SQLi points (discovered POST-form fields). Like
         # crawl-discovered query points they only exist on the unrestricted CLI
         # path, and they feed the SQLi stage only (XSS/IDOR over bodies land in
@@ -530,9 +536,15 @@ class Coordinator:
                 authorize=ctx.authorize,
                 audit=self.audit,
                 should_stop=lambda: self.stop is not None and self.stop.is_set(),
+                # With a real (or in-process) browser, pages carrying a script
+                # are rendered too: JS-built links and captured XHR/fetch calls
+                # become inputs. The no-op probe renders nothing, so skip it.
+                browser=None if isinstance(self.browser, NoopBrowserProbe) else self.browser,
             ).crawl([target, *mapped["endpoints"]])
             crawled_pages = len(crawl.pages)
             discovered_forms = len(crawl.forms)
+            rendered_pages = len(crawl.rendered_pages)
+            captured_requests = crawl.captured_requests
             existing = {(p.url, p.param) for p in all_points}
             added = 0
             for url, param, value in crawl.input_points():
@@ -585,6 +597,8 @@ class Coordinator:
                 "discovery",
                 pages=crawled_pages,
                 forms=discovered_forms,
+                rendered_pages=rendered_pages,
+                captured_requests=captured_requests,
                 known_points=len(all_points) - added,
                 new_points=added,
                 body_points=len(body_points),
@@ -811,6 +825,8 @@ class Coordinator:
             endpoints=len(mapped["endpoints"]),
             crawled_pages=crawled_pages,
             discovered_forms=discovered_forms,
+            rendered_pages=rendered_pages,
+            captured_requests=captured_requests,
             injection_points=tested[0],
             body_points=body_tested,
             json_points=json_tested,
@@ -849,6 +865,8 @@ class Coordinator:
             xss_body_points_tested=xss_body_tested,
             crawled_pages=crawled_pages,
             discovered_forms=discovered_forms,
+            rendered_pages=rendered_pages,
+            captured_requests=captured_requests,
             accounts_logged_in=logged_in,
             session_refreshes=refreshes,
             errors=errors,

@@ -7,7 +7,7 @@ Default is the offline ``NoopBrowserProbe``; ``build_browser`` returns a real
 
 from __future__ import annotations
 
-from .base import BrowserProbe, BrowserResult
+from .base import BrowserProbe, BrowserResult, CapturedRequest, PageCapture
 from .inprocess import InProcessBrowserProbe
 from .noop import NoopBrowserProbe
 from .playwright_probe import PlaywrightBrowserProbe
@@ -15,8 +15,10 @@ from .playwright_probe import PlaywrightBrowserProbe
 __all__ = [
     "BrowserProbe",
     "BrowserResult",
+    "CapturedRequest",
     "InProcessBrowserProbe",
     "NoopBrowserProbe",
+    "PageCapture",
     "PlaywrightBrowserProbe",
     "build_browser",
 ]

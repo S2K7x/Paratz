@@ -80,7 +80,7 @@ Small increments, each runnable. Order:
 | **v0.1** [done] | CLI + RoE + deny-by-default scope + findings model + SARIF + audit + coordinator + mapper; safe stubs (offline) | Strix, PentAGI, XBOW idea, Shannon rule |
 | **v0.2** [done] | Real coordinator + ephemeral workers; SQLi end to end with a deterministic boolean-differential validator; HTTP client (tagged, rate-limited); report. Tested offline against an in-process vulnerable fixture | XBOW (idea), Shannon |
 | **v0.3** [done] | IDOR (A/B accounts) + XSS (headless browser); consensus; dedup | RunSybil, BugBunny, XBOW |
-| **v0.4** [in progress] | **Discovery & sessions**: crawler (links, forms — **done**; JS routes, captured XHR/fetch calls via the headless browser — next); request bodies (form — **done** for SQLi, IDOR and XSS; JSON — **done** for SQLi and IDOR; JSON is not an XSS surface) and path segments (**done** for SQLi, IDOR and XSS) become test inputs for SQLi/XSS/IDOR; scripted login per account (form or JSON, cookie or bearer token) with session refresh — **done**; the threat-model plan covers the new inputs | Strix, Shannon, RunSybil |
+| **v0.4** [in progress] | **Discovery & sessions**: crawler (links, forms — **done**; JS routes, captured XHR/fetch calls via the headless browser — **done**); request bodies (form — **done** for SQLi, IDOR and XSS; JSON — **done** for SQLi and IDOR; JSON is not an XSS surface) and path segments (**done** for SQLi, IDOR and XSS) become test inputs for SQLi/XSS/IDOR; scripted login per account (form or JSON, cookie or bearer token) with session refresh — **done**; the threat-model plan covers the new inputs — next | Strix, Shannon, RunSybil |
 | v0.5 | **API engine**: OpenAPI/Swagger import; authorization matrix of N roles (anonymous, user, admin, custom) × endpoints, proven by a differential validator — horizontal BOLA/IDOR and vertical privilege escalation; mass assignment; then GraphQL (introspection, per-field/per-object authorization) | Escape, RunSybil, XBOW |
 | v0.6 | GitHub Action, severity gate; fix re-test by replaying the PoC (regression: a fixed finding is re-checked on every later scan) | Shannon, Strix, Cantina |
 | v0.7 | White-box: source analysis + reconciliation with live (e.g. a mapped `/api/users/{id}` is traced to its controller, a missing authorization check becomes a test the validator proves) | Shannon, Aikido |
@@ -239,10 +239,20 @@ failed login leaves the account out and is reported; a session that cannot be
 refreshed makes the run incomplete, never silently "0 findings". Secrets can
 come from environment variables and never reach the audit log or report. The
 validators are unchanged: the wrapper keeps sessions alive, it proves nothing.
-Remaining v0.4 work: (c) the headless-browser crawl (JS routes, captured
-XHR/fetch); (d) surfacing discovered inputs (and scripted logins) in the
-reviewed plan so the UI can approve them. Version stays 0.3.0 until v0.4 is
-complete.
+Eleventh slice shipped: **the headless-browser crawl** (c). A page that
+carries a script is also rendered by the browser probe; the links present after
+its scripts ran (JS-built links, `pushState` routes) are followed, a captured
+XHR/fetch `GET` becomes a link (query and path ids become points), and a
+captured `POST` with a flat JSON or form-encoded body becomes a discovered form
+of that encoding — so a single-page app whose API appears only in its script
+is now reachable by the unchanged validators. Rendering stays read-only and
+scoped: the real probe aborts every out-of-scope request and records but never
+sends any non-`GET`/`HEAD` call. Offline, a literal-only script model stands in
+for the JS engine (it can find fewer inputs than a browser, never invent one);
+an opt-in test checks the same against real headless Chromium.
+Remaining v0.4 work: (d) surfacing discovered inputs (and scripted logins) in
+the reviewed plan so the UI can approve them — the last v0.4 slice. Version
+stays 0.3.0 until v0.4 is complete.
 
 ## Phase 7 — Tests & benchmark bench (continuous from v0.2)
 Unit/integration tests; engine bench (vulnerable lab + 104 XBOW challenges, then
@@ -290,11 +300,11 @@ Announce end of support, final release, archive the repo, point to alternatives.
    write `research/09-baseline.md` with the Phase 7 metrics.
 2. **Phase 6, v0.4**: discovery & sessions. The HTML crawler (links + forms),
    **form-body SQLi**, **path-segment SQLi/IDOR/XSS**, **form-body IDOR** and
-   **JSON-body SQLi/IDOR** and **form-body XSS** shipped (`discovery.py`,
-   `http.RequestSpec`, `BrowserProbe.submit`). Next: scripted per-account login
-   with session refresh, then the headless-browser crawl for JS routes and captured XHR/fetch — each
-   slice tested offline against in-process fixtures, then re-scored on the
-   baseline.
+   **JSON-body SQLi/IDOR**, **form-body XSS**, **scripted login with session
+   refresh** and the **headless-browser crawl** shipped (`discovery.py`,
+   `http.RequestSpec`, `BrowserProbe.submit` / `render`, `sessions.py`). Next:
+   surface discovered inputs and scripted logins in the reviewed plan (d), then
+   re-score on the baseline and close v0.4 (0.4.0).
 
 Phase 2, step 2 (Strix, Shannon, PentAGI side by side) follows, then confirm
 D4–D7.

@@ -22,7 +22,11 @@ Implementations:
 from __future__ import annotations
 
 import abc
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+# A scope check: True when a full URL is inside the authorized target.
+Authorize = Callable[[str], bool]
 
 
 @dataclass
@@ -32,6 +36,40 @@ class BrowserResult:
     executed: bool  # did our injected marker actually run?
     marker: str
     context: str = ""  # which injection context produced it
+    detail: str = ""
+
+
+@dataclass
+class CapturedRequest:
+    """One XHR/fetch call a page's script made (or tried to make) while rendering.
+
+    ``sent`` is False for a request the probe held back instead of sending: the
+    crawl is read-only, so any non-``GET`` call a page script fires on load is
+    recorded (its URL, content type and body become discovered inputs) but never
+    reaches the target.
+    """
+
+    method: str
+    url: str
+    content_type: str = ""
+    body: str = ""
+    sent: bool = True
+
+
+@dataclass
+class PageCapture:
+    """What a page exposed once a browser rendered it (headless-browser crawl).
+
+    ``links`` are the navigable URLs present after scripts ran (JS-built links
+    and client-side routes a static HTML parse cannot see); ``requests`` are the
+    XHR/fetch calls the page's script made — the API surface a single-page app
+    talks to. ``blocked`` lists requests refused because they were out of scope.
+    """
+
+    links: list[str] = field(default_factory=list)
+    requests: list[CapturedRequest] = field(default_factory=list)
+    blocked: list[str] = field(default_factory=list)
+    rendered: bool = False
     detail: str = ""
 
 
@@ -80,6 +118,26 @@ class BrowserProbe(abc.ABC):
             marker=marker,
             detail=f"{self.name} probe cannot submit a form body",
         )
+
+    def render(
+        self,
+        url: str,
+        headers: dict[str, str] | None,
+        authorize: Authorize,
+    ) -> PageCapture:
+        """Render ``url`` and report the links and XHR/fetch calls it produced.
+
+        This is the headless-browser crawl (v0.4): the HTML crawler parses
+        markup only, so routes a script builds and API calls a script makes are
+        invisible to it. A probe that can run the page reports them here.
+        Every request the page makes must pass ``authorize`` (others are
+        refused and listed in ``blocked``), and only ``GET``/``HEAD`` requests
+        may actually be sent — the crawl stays read-only.
+
+        Concrete, not abstract: the default renders nothing, so a probe without
+        a JavaScript engine simply adds no discovered inputs.
+        """
+        return PageCapture(detail=f"{self.name} probe cannot render pages")
 
     def close(self) -> None:
         """Release any resources (a real browser). No-op by default."""

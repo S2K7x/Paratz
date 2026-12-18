@@ -165,7 +165,7 @@ src/paratz/        core package (coordinator, scope, roe, findings, sarif, audit
   sandbox/         isolated tool execution (+ safe no-op)
   agents/          worker agents (mapper, sqli, idor, xss)
   validators/      deterministic prove-before-report checks (sqli, idor, xss)
-  browser/         headless-browser probes for XSS (playwright + offline stand-in)
+  browser/         headless-browser probes: XSS proof + JS-aware crawl (playwright + offline stand-in)
   knowledge/       cited methodology briefs that ground the model (sqli, idor, xss)
 tests/             standard-library unit tests (+ in-process vulnerable fixture)
 docs/              PRD, architecture, ADRs, threat model, plan

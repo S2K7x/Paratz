@@ -35,13 +35,18 @@ def to_markdown(result: RunResult) -> str:
             "links and reading forms — to find more inputs to test. A GET form's "
             "fields are tested in the query string, a POST form's fields in the "
             "request body, and REST-style identifiers in a URL path segment (e.g. "
-            "the `5` in `/product/5`). JavaScript-built routes and captured "
-            "XHR/fetch calls are not yet followed (a later slice drives a headless "
-            "browser for that)."
+            "the `5` in `/product/5`). With a headless browser, pages that carry a "
+            "script are also rendered: the links their scripts build and the "
+            "XHR/fetch calls they make become inputs too (a POST a page sends on "
+            "load is recorded, never sent while crawling)."
         ),
         "",
         f"- Pages fetched while crawling: {result.crawled_pages}",
         f"- Forms discovered: {result.discovered_forms}",
+        (
+            f"- Pages rendered in the browser: {result.rendered_pages} "
+            f"(XHR/fetch calls captured: {result.captured_requests})"
+        ),
         "",
         "### Candidate seed paths (in scope)",
         "",

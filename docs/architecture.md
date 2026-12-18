@@ -126,6 +126,14 @@ stand-in for offline tests, and a `NoopBrowserProbe` default so the stage is
 inert until a browser is enabled — mirroring how the sandbox and HTTP client have
 real and in-process forms.
 
+The same probe drives the **JS-aware part of the crawl** (v0.4):
+`BrowserProbe.render` loads a page that carries a script and reports the links
+present after it ran and the XHR/fetch calls it made, which the crawler turns
+into ordinary discovered links and forms. The real probe intercepts every
+request: anything out of scope is aborted, and any non-`GET`/`HEAD` call is
+recorded and aborted, so discovery stays read-only. Offline, a literal-only
+script model (`browser/scriptmodel.py`) stands in for the JS engine.
+
 This is the trust split that lets a cheap local model be useful safely: it
 widens and orders the search; code bounds it and validators prove it. See
 [methodology-sources.md](methodology-sources.md).

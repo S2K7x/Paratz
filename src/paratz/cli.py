@@ -435,6 +435,11 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     print(f"Scanned {args.target}")
     print(f"  candidate seed paths (in scope): {len(result.endpoints)}")
     print(f"  pages crawled: {result.crawled_pages}  forms discovered: {result.discovered_forms}")
+    if result.rendered_pages:
+        print(
+            f"  pages rendered: {result.rendered_pages}  "
+            f"XHR/fetch calls captured: {result.captured_requests}"
+        )
     print(f"  injection points tested: {result.injection_points_tested}")
     if result.accounts_logged_in:
         print(

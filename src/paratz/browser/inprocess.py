@@ -20,9 +20,46 @@ browser installed. Live scans use ``PlaywrightBrowserProbe`` for ground truth.
 from __future__ import annotations
 
 from html.parser import HTMLParser
+from urllib.parse import urldefrag, urljoin
 
-from ..http import HttpClient
-from .base import BrowserProbe, BrowserResult
+from ..http import HttpClient, TransportError
+from .base import BrowserProbe, BrowserResult, CapturedRequest, PageCapture
+from .scriptmodel import model_script
+
+# Methods a read-only crawl lets through; anything else is captured, not sent.
+SAFE_METHODS = ("GET", "HEAD")
+MAX_SCRIPTS = 20  # external scripts fetched per rendered page
+MAX_CAPTURED = 100  # requests recorded per rendered page
+
+
+class _ScriptCollector(HTMLParser):
+    """Collects inline script text and external ``<script src>`` URLs."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.inline: list[str] = []
+        self.srcs: list[str] = []
+        self._in_script = False
+        self._buf: list[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "script":
+            src = (dict(attrs).get("src") or "").strip()
+            if src:
+                self.srcs.append(src)
+            self._in_script = True
+            self._buf = []
+
+    def handle_endtag(self, tag):
+        if tag == "script" and self._in_script:
+            self._in_script = False
+            text = "".join(self._buf)
+            if text.strip():
+                self.inline.append(text)
+
+    def handle_data(self, data):
+        if self._in_script:
+            self._buf.append(data)
 
 
 class _ExecutionDetector(HTMLParser):
@@ -73,6 +110,58 @@ class InProcessBrowserProbe(BrowserProbe):
         # renders the response page; model exactly that, then run the same
         # execution check as a navigation.
         return self._detect(self.http.post(url, dict(fields), headers=headers or {}), marker)
+
+    def render(self, url, headers, authorize) -> PageCapture:
+        """Model a browser rendering ``url``: what its scripts request and route to.
+
+        Fetches the page and its in-scope external scripts (``GET`` only, as a
+        browser loading the page would) and reads the literal calls and routes
+        out of the script text (see :mod:`.scriptmodel`). Nothing a script
+        would request is sent here; a non-``GET`` call is reported with
+        ``sent=False``, as the real probe holds it back, and an out-of-scope
+        call is listed as blocked.
+        """
+        capture = PageCapture()
+        if not authorize(url):
+            capture.blocked.append(url)
+            capture.detail = "page out of scope"
+            return capture
+        resp = self.http.get(url, None, headers or {})
+        collector = _ScriptCollector()
+        collector.feed(resp.body)
+        scripts = list(collector.inline)
+        for src in collector.srcs[:MAX_SCRIPTS]:
+            full = urldefrag(urljoin(url, src))[0]
+            if not authorize(full):
+                capture.blocked.append(full)
+                continue
+            try:
+                scripts.append(self.http.get(full, None, headers or {}).body)
+            except TransportError:
+                continue
+        capture.rendered = True
+        for text in scripts:
+            model = model_script(text)
+            for route in model.routes:
+                capture.links.append(urldefrag(urljoin(url, route))[0])
+            for call in model.calls:
+                if len(capture.requests) >= MAX_CAPTURED:
+                    break
+                full = urldefrag(urljoin(url, call.url))[0]
+                if not authorize(full):
+                    capture.blocked.append(full)
+                    continue
+                capture.requests.append(
+                    CapturedRequest(
+                        method=call.method,
+                        url=full,
+                        content_type=call.content_type,
+                        body=call.body,
+                        sent=call.method in SAFE_METHODS,
+                    )
+                )
+        capture.detail = f"{len(scripts)} script(s) modelled"
+        return capture
 
     def _detect(self, resp, marker: str) -> BrowserResult:
         detector = _ExecutionDetector(marker)

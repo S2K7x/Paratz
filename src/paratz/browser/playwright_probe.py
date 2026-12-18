@@ -13,10 +13,18 @@ completes — it simply cannot prove XSS without a browser.
 
 from __future__ import annotations
 
+import contextlib
 import os
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from .base import BrowserProbe, BrowserResult
+from .base import BrowserProbe, BrowserResult, CapturedRequest, PageCapture
+
+# Methods a read-only crawl lets the page send; anything else is captured, not sent.
+SAFE_METHODS = ("GET", "HEAD")
+MAX_CAPTURED = 100  # requests recorded per rendered page
+
+# Reads every navigable link present in the DOM after scripts ran.
+_LINKS_JS = "Array.from(document.querySelectorAll('a[href],area[href]')).map(a => a.href)"
 
 # Defines the marker sink and auto-dismisses dialogs, before any page script runs.
 _INIT_SCRIPT = """
@@ -82,6 +90,73 @@ class PlaywrightBrowserProbe(BrowserProbe):
         if self._unavailable is not None:
             return BrowserResult(executed=False, marker=marker, detail=self._unavailable)
         return self._load(url, headers, marker, form=dict(fields))
+
+    def render(self, url, headers, authorize) -> PageCapture:
+        """Render ``url`` in headless Chromium; record its links and XHR/fetch calls.
+
+        Every request the page makes is intercepted: one outside ``authorize``
+        is aborted (and listed in ``blocked``); a non-``GET``/``HEAD`` one is
+        recorded with its body and aborted (``sent=False``), so the crawl stays
+        read-only even when a page script writes on load. The links are read
+        from the DOM after the page settles, so JS-built links and client-side
+        routes (``history.pushState``) are included.
+        """
+        self._ensure_browser()
+        if self._unavailable is not None:
+            return PageCapture(detail=self._unavailable)
+        if not authorize(url):
+            return PageCapture(blocked=[url], detail="page out of scope")
+        capture = PageCapture()
+        context = None
+        try:  # pragma: no cover - requires a real browser
+            context = self._browser.new_context()
+            if headers:
+                context.set_extra_http_headers(headers)
+            page = context.new_page()
+            page.add_init_script(_INIT_SCRIPT)
+            page.on("dialog", lambda d: d.dismiss())
+
+            # One-argument handler: Playwright passes the request as a second
+            # argument when the handler accepts one.
+            def guard(route):
+                req = route.request
+                if not authorize(req.url):
+                    capture.blocked.append(req.url)
+                    route.abort()
+                    return
+                is_api = req.resource_type in ("xhr", "fetch")
+                safe = req.method.upper() in SAFE_METHODS
+                if is_api and len(capture.requests) < MAX_CAPTURED:
+                    capture.requests.append(
+                        CapturedRequest(
+                            method=req.method.upper(),
+                            url=req.url,
+                            content_type=req.headers.get("content-type", ""),
+                            body=req.post_data or "",
+                            sent=safe,
+                        )
+                    )
+                if safe:
+                    route.continue_()
+                else:
+                    route.abort()
+
+            page.route("**/*", guard)
+            page.goto(url, timeout=self.timeout_ms, wait_until="load")
+            with contextlib.suppress(Exception):  # a busy page still yields what it showed
+                page.wait_for_load_state("networkidle", timeout=2000)
+            current = page.url
+            capture.links = [str(h) for h in page.evaluate(_LINKS_JS) or []]
+            if current and current != url:
+                capture.links.append(current)  # a client-side route it moved to
+            capture.rendered = True
+            capture.detail = "rendered in headless Chromium"
+        except Exception as exc:  # noqa: BLE001  # pragma: no cover
+            capture.detail = f"browser error: {exc}"
+        finally:  # pragma: no cover
+            if context is not None:
+                context.close()
+        return capture
 
     def _load(self, full_url, headers, marker, form=None) -> BrowserResult:
         """Navigate to ``full_url`` (turned into a form POST when ``form`` is given)."""

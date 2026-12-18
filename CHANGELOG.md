@@ -11,11 +11,35 @@ crawler (links + forms), **request-body injection** for SQLi, **path-segment
 injection** for SQLi, **path-segment IDOR** (REST-style object references),
 **path-segment reflected XSS**, **request-body IDOR** (object reference in a
 POST field), **JSON-body SQLi**, **JSON-body IDOR**, **form-body reflected
-XSS** (browser form submission) and **scripted per-account login with session
-refresh**. Still to come this version: the headless-browser crawl (JS routes, captured XHR/fetch), and surfacing
-discovered inputs in the reviewed "Threat model" plan. See D9.
+XSS** (browser form submission), **scripted per-account login with session
+refresh** and the **headless-browser crawl** (JS-built routes, captured
+XHR/fetch calls). Still to come this version: surfacing discovered inputs in the
+reviewed "Threat model" plan. See D9.
 
 ### Added
+- **Discovery — headless-browser crawl: JS routes and captured XHR/fetch calls
+  (v0.4 slice)**. A single-page app whose API appears only in its script
+  exposed nothing to the HTML crawler. With a browser probe, the crawler now
+  also renders each fetched page that carries a `<script>`
+  (`BrowserProbe.render`, new `PageCapture` / `CapturedRequest`): the links
+  present after scripts ran (JS-built links, `history.pushState` routes) are
+  followed like static ones, a captured `GET` becomes a link (its query and
+  path ids become SQLi/IDOR/XSS points), and a captured `POST` with a flat JSON
+  or form-encoded body becomes a discovered form of that encoding
+  (`DiscoveredForm.source = "browser"`), feeding the existing JSON/body
+  validators unchanged. **Read-only and scoped**: the Playwright probe
+  intercepts every request, aborts any outside the RoE scope and records but
+  aborts every non-`GET`/`HEAD` call, so a POST a page fires on load never
+  reaches the target. The offline `InProcessBrowserProbe.render` uses a new
+  literal-only script model (`browser/scriptmodel.py`: `fetch`, XHR
+  `open`/`send`, `JSON.stringify` / `URLSearchParams` bodies, `pushState`,
+  `.href =`) that can only find fewer inputs than a browser, never invent one.
+  Bounded (20 renders, 100 captured calls per page); `browser_render` audit
+  records carry counts and URLs only, never bodies. `RunResult.rendered_pages`
+  / `captured_requests`, on `discovery` and `run_end`, in the report and CLI.
+  The no-op probe renders nothing; impact `off` and a reviewed plan render
+  nothing. New fixture `tests/fixtures/spa_app.py`; checked against real
+  headless Chromium by an opt-in test.
 - **Sessions — scripted per-account login with session refresh (v0.4
   slice)**. An authorized account no longer has to be a pasted session header
   that expires mid-scan (after which every later IDOR probe silently ran logged
