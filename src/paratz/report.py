@@ -104,6 +104,18 @@ def to_markdown(result: RunResult) -> str:
             or result.idor_json_probes_tested
             else ""
         ),
+        *(
+            [
+                f"Accounts logged in by Paratz (scripted login): {result.accounts_logged_in}"
+                + (
+                    f", sessions refreshed after expiring: {result.session_refreshes}"
+                    if result.session_refreshes
+                    else ""
+                )
+            ]
+            if result.accounts_logged_in
+            else []
+        ),
         f"XSS points tested: {result.xss_points_tested}"
         + (
             f" ({result.xss_body_points_tested} in a POST request-body field)"

@@ -60,6 +60,33 @@ Launching is only possible from this machine: the UI must listen on 127.0.0.1
 (the default), and each launch carries a per-server token. Start the UI with
 `paratz serve --read-only` to turn launching off entirely.
 
+### Test accounts that log themselves in
+
+Authorization tests (IDOR) need two or more accounts in `paratz.roe.json`. An
+account can carry a pasted session header, but that expires mid-scan; instead
+give it a `login` block and Paratz logs in itself and logs in again when the
+session expires (at most `max_refreshes` times, default 3):
+
+```json
+{
+  "name": "alice",
+  "owned_object_ids": ["1"],
+  "login": {
+    "url": "https://staging.example.com/login",
+    "fields": {"username": "alice"},
+    "fields_from_env": {"password": "PARATZ_ALICE_PASSWORD"},
+    "failure_marker": "Invalid credentials"
+  }
+}
+```
+
+The session is taken from the reply's `Set-Cookie` cookies, or, with
+`"encoding": "json"` and `"token_json_field": "data.token"`, from a token in a
+JSON reply (sent as `Authorization: Bearer ...`). The login URL must be in
+scope, passwords can stay in environment variables, and neither credentials
+nor sessions are written to the audit log or report. A failed login leaves that
+account out and is reported as an error.
+
 ### A model that fits the machine
 
 Paratz never suggests a local model the host cannot run. It measures RAM, free

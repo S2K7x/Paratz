@@ -47,8 +47,12 @@ class _ScopedRedirectHandler(urllib.request.HTTPRedirectHandler):
         super().__init__()
         self.scope_check = scope_check
         self.refused: list[str] = []
+        # Set-Cookie lines seen on followed redirects: a login typically sets
+        # the session on a 302, which the final response would not carry.
+        self.redirect_cookies: list[str] = []
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        self.redirect_cookies.extend(headers.get_all("Set-Cookie") or [])
         if self.scope_check is None or not self.scope_check(newurl):
             self.refused.append(newurl)
             return None  # urllib then surfaces the 3xx as an HTTPError
@@ -61,6 +65,10 @@ class HttpResponse:
     body: str
     headers: dict[str, str] = field(default_factory=dict)
     url: str = ""
+    # Every Set-Cookie line of the exchange (several can arrive, which a plain
+    # header dict would collapse), including those on followed redirects. A
+    # scripted login reads its session from here.
+    set_cookies: list[str] = field(default_factory=list)
 
     @property
     def normalized_body(self) -> str:
@@ -312,16 +320,23 @@ class UrllibHttpClient(HttpClient):
             body = urllib.parse.urlencode(data).encode("utf-8")
             merged.setdefault("Content-Type", "application/x-www-form-urlencoded")
         req = urllib.request.Request(url, data=body, method=method, headers=merged)
+        self._redirects.redirect_cookies = []
         try:
             with self._opener.open(req, timeout=self.timeout) as resp:
                 body = resp.read().decode("utf-8", errors="replace")
                 headers = {k: v for k, v in resp.headers.items()}
-                return HttpResponse(resp.status, body, headers, resp.geturl())
+                cookies = self._redirects.redirect_cookies + (
+                    resp.headers.get_all("Set-Cookie") or []
+                )
+                return HttpResponse(resp.status, body, headers, resp.geturl(), cookies)
         except urllib.error.HTTPError as exc:
             # Includes a 3xx whose redirect was refused as out of scope.
             with exc:
                 body = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
-            return HttpResponse(exc.code, body, dict(exc.headers or {}), url)
+            cookies = list(self._redirects.redirect_cookies)
+            if exc.headers is not None:
+                cookies += exc.headers.get_all("Set-Cookie") or []
+            return HttpResponse(exc.code, body, dict(exc.headers or {}), url, cookies)
         except (urllib.error.URLError, http.client.HTTPException, OSError) as exc:
             reason = getattr(exc, "reason", None) or exc
             raise TransportError(f"{method} {url}: {type(exc).__name__}: {reason}") from exc
@@ -335,8 +350,12 @@ class UrllibHttpClient(HttpClient):
 # A JSON body (v0.4) arrives as the decoded object in ``body`` with
 # ``Content-Type: application/json`` set in ``headers``, so a fixture can accept
 # only a JSON request on an API endpoint, exactly as a real one would.
+# An app may also return ``(status, body, headers)``: a ``Set-Cookie`` value
+# there (a string or a list of strings) is how a login fixture hands back a
+# session, exactly as a real application does.
 InProcessApp = Callable[
-    [str, str, dict[str, str], dict[str, str], dict[str, str]], "tuple[int, str]"
+    [str, str, dict[str, str], dict[str, str], dict[str, str]],
+    "tuple[int, str] | tuple[int, str, dict]",
 ]
 
 
@@ -373,5 +392,14 @@ class InProcessHttpClient(HttpClient):
             payload = dict(json_body)
         else:
             payload = dict(data or {})
-        status, body = self.app(method, parts.path or "/", query, sent_headers, payload)
-        return HttpResponse(status, body, {}, url)
+        reply = self.app(method, parts.path or "/", query, sent_headers, payload)
+        status, body = reply[0], reply[1]
+        headers: dict[str, str] = {}
+        cookies: list[str] = []
+        if len(reply) > 2 and reply[2]:
+            for key, value in dict(reply[2]).items():
+                values = value if isinstance(value, list) else [value]
+                if key.lower() == "set-cookie":
+                    cookies += [str(v) for v in values]
+                headers[str(key)] = str(values[-1]) if values else ""
+        return HttpResponse(status, body, headers, url, cookies)

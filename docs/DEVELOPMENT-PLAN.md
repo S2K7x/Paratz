@@ -80,7 +80,7 @@ Small increments, each runnable. Order:
 | **v0.1** [done] | CLI + RoE + deny-by-default scope + findings model + SARIF + audit + coordinator + mapper; safe stubs (offline) | Strix, PentAGI, XBOW idea, Shannon rule |
 | **v0.2** [done] | Real coordinator + ephemeral workers; SQLi end to end with a deterministic boolean-differential validator; HTTP client (tagged, rate-limited); report. Tested offline against an in-process vulnerable fixture | XBOW (idea), Shannon |
 | **v0.3** [done] | IDOR (A/B accounts) + XSS (headless browser); consensus; dedup | RunSybil, BugBunny, XBOW |
-| **v0.4** [in progress] | **Discovery & sessions**: crawler (links, forms — **done**; JS routes, captured XHR/fetch calls via the headless browser — next); request bodies (form — **done** for SQLi, IDOR and XSS; JSON — **done** for SQLi and IDOR; JSON is not an XSS surface) and path segments (**done** for SQLi, IDOR and XSS) become test inputs for SQLi/XSS/IDOR; scripted login per account (username/password) with session refresh; the threat-model plan covers the new inputs | Strix, Shannon, RunSybil |
+| **v0.4** [in progress] | **Discovery & sessions**: crawler (links, forms — **done**; JS routes, captured XHR/fetch calls via the headless browser — next); request bodies (form — **done** for SQLi, IDOR and XSS; JSON — **done** for SQLi and IDOR; JSON is not an XSS surface) and path segments (**done** for SQLi, IDOR and XSS) become test inputs for SQLi/XSS/IDOR; scripted login per account (form or JSON, cookie or bearer token) with session refresh — **done**; the threat-model plan covers the new inputs | Strix, Shannon, RunSybil |
 | v0.5 | **API engine**: OpenAPI/Swagger import; authorization matrix of N roles (anonymous, user, admin, custom) × endpoints, proven by a differential validator — horizontal BOLA/IDOR and vertical privilege escalation; mass assignment; then GraphQL (introspection, per-field/per-object authorization) | Escape, RunSybil, XBOW |
 | v0.6 | GitHub Action, severity gate; fix re-test by replaying the PoC (regression: a fixed finding is re-checked on every later scan) | Shannon, Strix, Cantina |
 | v0.7 | White-box: source analysis + reconciliation with live (e.g. a mapped `/api/users/{id}` is traced to its controller, a missing authorization check becomes a test the validator proves) | Shannon, Aikido |
@@ -227,9 +227,22 @@ stays negative and a GET cannot reach the POST-only route. Signature
 `xss:<url>:body:<param>`. JSON bodies are deliberately not XSS points: a browser
 does not render a JSON reply as a page (DOM XSS from a script consuming JSON
 belongs to the headless-browser crawl, (c)). This completes request bodies (a).
-Remaining v0.4 work: (b) scripted per-account login with session refresh;
-(c) the headless-browser crawl (JS routes, captured XHR/fetch); (d) surfacing
-discovered inputs in the reviewed plan so the UI can approve them. Version stays 0.3.0 until v0.4 is complete.
+Tenth slice shipped: **scripted per-account login with session refresh** (b).
+An account in the RoE may carry a `login` block instead of a pasted, expiring
+session header: Paratz submits the login form (form-encoded or JSON) to an
+in-scope URL, keeps the session the application returns (its `Set-Cookie`
+cookies, or a bearer token from the JSON reply), and when a later reply shows
+the account logged out (401, a logged-out marker, or a redirect to the login
+page) logs in again and retries — bounded per account, and a reply that stays
+"logged out" with a fresh session is treated as authorization, not expiry. A
+failed login leaves the account out and is reported; a session that cannot be
+refreshed makes the run incomplete, never silently "0 findings". Secrets can
+come from environment variables and never reach the audit log or report. The
+validators are unchanged: the wrapper keeps sessions alive, it proves nothing.
+Remaining v0.4 work: (c) the headless-browser crawl (JS routes, captured
+XHR/fetch); (d) surfacing discovered inputs (and scripted logins) in the
+reviewed plan so the UI can approve them. Version stays 0.3.0 until v0.4 is
+complete.
 
 ## Phase 7 — Tests & benchmark bench (continuous from v0.2)
 Unit/integration tests; engine bench (vulnerable lab + 104 XBOW challenges, then

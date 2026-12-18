@@ -40,6 +40,7 @@ from .llm.stub import StubProvider
 from .roe import Account, RulesOfEngagement
 from .sandbox.base import Sandbox
 from .sandbox.noop import NoopSandbox
+from .sessions import SessionManager, SessionRefreshingHttpClient
 
 
 @dataclass
@@ -78,6 +79,10 @@ class RunResult:
     # coverage is only as good as what discovery reached.
     crawled_pages: int = 0
     discovered_forms: int = 0
+    # Sessions (v0.4): accounts Paratz logged in itself (scripted login) and
+    # how many times an expired session was refreshed by logging in again.
+    accounts_logged_in: int = 0
+    session_refreshes: int = 0
     # Points that could not be tested (network failure, ...). A run with errors
     # is incomplete: "no findings" does not mean "not vulnerable".
     errors: list[str] = field(default_factory=list)
@@ -479,6 +484,27 @@ class Coordinator:
                 self.audit.record("run_stopped", target=target, reason="stopped by the user")
             return True
 
+        # v0.4 sessions — scripted login: accounts that carry a ``login`` are
+        # logged in now (in-scope login URL only) and their sessions refreshed
+        # when they expire mid-run, through a wrapper around the scan's client.
+        # Only when exploitation is allowed (a login sends credentials, so
+        # "impact off" stays traffic-free). An account whose login fails is left
+        # out of authorization testing and reported as an error.
+        accounts = list(self.roe.accounts)
+        sessions: SessionManager | None = None
+        if exploitation and any(a.login is not None for a in accounts) and not stopped():
+            sessions = SessionManager(self.http, self.roe.scope.is_authorized, self.audit)
+            accounts, login_errors = sessions.login_all(accounts)
+            errors.extend(login_errors)
+            ctx.http = SessionRefreshingHttpClient(self.http, sessions)
+            self.audit.record(
+                "sessions",
+                scripted=sum(1 for a in self.roe.accounts if a.login is not None),
+                logged_in=sessions.logged_in,
+                failed=len(login_errors),
+                usable_accounts=len(accounts),
+            )
+
         def guarded(detect, stage: str, url: str, param: str) -> list[Finding]:
             if stopped():
                 not_tested["count"] += 1
@@ -612,7 +638,7 @@ class Coordinator:
         extra_params: list[str] = []
         # With a reviewed plan, only the parameters the user saw are probed, so
         # the model is not asked for more.
-        if len(self.roe.accounts) >= 2 and self.approved is None and not stopped():
+        if len(accounts) >= 2 and self.approved is None and not stopped():
             known = [p.param for p in injection_points(target)]
             extra_params = self._suggest_idor_params(target, known)
             if extra_params:
@@ -624,7 +650,7 @@ class Coordinator:
                 )
         probes = [
             p
-            for p in idor_probes(target, self.roe.accounts, extra_params=extra_params)
+            for p in idor_probes(target, accounts, extra_params=extra_params)
             if approved(test_id("idor", p.param, p.attacker.name, p.victim.name))
         ]
         # Path-segment IDOR over REST-style ids the crawler discovered. Like the
@@ -632,19 +658,19 @@ class Coordinator:
         # (``approved is None`` — so ``path_points`` is empty under a reviewed
         # plan); the real-id substitution and the differential oracle do the
         # proving, so no model is trusted to create a finding.
-        path_idor = path_idor_probes(path_points, self.roe.accounts)
+        path_idor = path_idor_probes(path_points, accounts)
         probes += path_idor
         # Body-field IDOR over object references the crawler found in POST forms.
         # Like the other crawl-found probes these exist only on the unrestricted
         # CLI path (``approved is None`` — so ``body_points`` is empty under a
         # reviewed plan); the real-id substitution and the differential oracle do
         # the proving, so no model is trusted to create a finding.
-        body_idor = body_idor_probes(body_points, self.roe.accounts)
+        body_idor = body_idor_probes(body_points, accounts)
         probes += body_idor
         # JSON-field IDOR over object references in discovered JSON-encoded POST
         # forms. Same gate as body probes (``json_points`` is empty under a
         # reviewed plan); the differential oracle does the proving.
-        json_idor = json_idor_probes(json_points, self.roe.accounts)
+        json_idor = json_idor_probes(json_points, accounts)
         probes += json_idor
         self.audit.record(
             "stage",
@@ -747,6 +773,13 @@ class Coordinator:
         if hasattr(self.browser, "close"):
             self.browser.close()
 
+        # A session that expired and could not be refreshed left later probes
+        # logged out: the run is incomplete, so say so.
+        if sessions is not None:
+            errors.extend(sessions.errors)
+        logged_in = sessions.logged_in if sessions is not None else 0
+        refreshes = sessions.refreshes if sessions is not None else 0
+
         was_stopped = bool(not_tested["announced"])
         if was_stopped:
             errors.append(
@@ -788,6 +821,8 @@ class Coordinator:
             idor_json_probes=idor_json_tested,
             xss_points=tested[2],
             xss_body_points=xss_body_tested,
+            accounts_logged_in=logged_in,
+            session_refreshes=refreshes,
             consensus_runs=self.consensus.runs,
             findings=len(findings),
             errors=len(errors),
@@ -814,6 +849,8 @@ class Coordinator:
             xss_body_points_tested=xss_body_tested,
             crawled_pages=crawled_pages,
             discovered_forms=discovered_forms,
+            accounts_logged_in=logged_in,
+            session_refreshes=refreshes,
             errors=errors,
             stopped=was_stopped,
             exploitation=exploitation,

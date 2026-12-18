@@ -12,6 +12,7 @@ import enum
 import ipaddress
 import json
 import math
+import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -85,6 +86,97 @@ def _string_list(section: dict, key: str) -> list[str]:
     return list(value)
 
 
+def _str_map(data: dict, key: str, where: str) -> dict[str, str]:
+    value = data.get(key)
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError(f"{where}: '{key}' must be a JSON object")  # noqa: TRY004
+    return {str(k): str(v) for k, v in value.items()}
+
+
+def _optional_str(data: dict, key: str, where: str) -> str:
+    value = data.get(key)
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError(f"{where}: '{key}' must be a string")  # noqa: TRY004
+    return value
+
+
+@dataclass
+class LoginSpec:
+    """How Paratz logs an account in by itself (v0.4 scripted login).
+
+    Instead of pasting a session cookie that expires mid-scan, the operator
+    describes the login form: Paratz POSTs ``fields`` to ``url`` (form-encoded,
+    or as a JSON object with ``encoding="json"``) and keeps the session the
+    application hands back — its ``Set-Cookie`` cookies, or, with
+    ``token_json_field``, a token read from the JSON reply and sent as
+    ``<token_header>: <token_prefix><token>``. When a later request comes back
+    logged out (401, ``logged_out_marker`` in the body, or a redirect to the
+    login page), the session is refreshed by logging in again, at most
+    ``max_refreshes`` times per account.
+
+    Secrets need not live in the RoE file: ``fields_from_env`` maps a field to
+    the environment variable holding its value (e.g. ``{"password":
+    "PARATZ_ALICE_PASSWORD"}``), read only when the login is sent. Credentials
+    and session values are never written to the audit log or the report.
+    """
+
+    url: str
+    fields: dict[str, str] = field(default_factory=dict)
+    fields_from_env: dict[str, str] = field(default_factory=dict)
+    encoding: str = "form"  # "form" or "json"
+    token_json_field: str = ""  # dotted path in a JSON reply, e.g. "data.token"
+    token_header: str = "Authorization"
+    token_prefix: str = "Bearer "
+    failure_marker: str = ""  # text that only a failed login page shows
+    logged_out_marker: str = ""  # text that only a logged-out page shows
+    max_refreshes: int = 3
+
+    @property
+    def mode(self) -> str:
+        """``bearer`` when the session is a token from the reply, else ``cookie``."""
+        return "bearer" if self.token_json_field else "cookie"
+
+    @classmethod
+    def from_dict(cls, data: object, account: str) -> LoginSpec:
+        where = f"account {account!r} login"
+        if not isinstance(data, dict):
+            raise ValueError(f"{where} must be a JSON object")  # noqa: TRY004
+        url = str(data.get("url") or "").strip()
+        parts = urllib.parse.urlsplit(url)
+        if parts.scheme not in ("http", "https") or not parts.netloc:
+            raise ValueError(f"{where}: 'url' must be an absolute http(s) URL, got {url!r}")
+        encoding = str(data.get("encoding", "form"))
+        if encoding not in ("form", "json"):
+            raise ValueError(f"{where}: 'encoding' must be 'form' or 'json', got {encoding!r}")
+        fields = _str_map(data, "fields", where)
+        from_env = _str_map(data, "fields_from_env", where)
+        if not fields and not from_env:
+            raise ValueError(f"{where}: give the login form's 'fields' (or 'fields_from_env')")
+        refreshes = data.get("max_refreshes", 3)
+        if isinstance(refreshes, bool) or not isinstance(refreshes, int) or refreshes < 0:
+            raise ValueError(f"{where}: 'max_refreshes' must be an integer >= 0")
+        token_header = _optional_str(data, "token_header", where) or "Authorization"
+        prefix = data.get("token_prefix", "Bearer ")
+        if not isinstance(prefix, str):
+            raise ValueError(f"{where}: 'token_prefix' must be a string")  # noqa: TRY004
+        return cls(
+            url=url,
+            fields=fields,
+            fields_from_env=from_env,
+            encoding=encoding,
+            token_json_field=_optional_str(data, "token_json_field", where),
+            token_header=token_header,
+            token_prefix=prefix,
+            failure_marker=_optional_str(data, "failure_marker", where),
+            logged_out_marker=_optional_str(data, "logged_out_marker", where),
+            max_refreshes=refreshes,
+        )
+
+
 @dataclass
 class Account:
     """A test account the operator authorized Paratz to use.
@@ -94,12 +186,14 @@ class Account:
     whatever authenticates the account (a session cookie, bearer token, ...);
     ``owned_object_ids`` lists object references the account legitimately owns,
     which the validator uses as the victim's objects and the attacker's own
-    control object.
+    control object. ``login``, when given, lets Paratz obtain (and refresh) the
+    session itself instead of relying on a pasted, expiring cookie.
     """
 
     name: str
     headers: dict[str, str] = field(default_factory=dict)
     owned_object_ids: list[str] = field(default_factory=list)
+    login: LoginSpec | None = None
 
     @classmethod
     def from_dict(cls, data: dict) -> Account:
@@ -120,10 +214,12 @@ class Account:
             owned = []
         if not isinstance(owned, list):
             raise ValueError(f"account {name!r}: 'owned_object_ids' must be a list")  # noqa: TRY004
+        login = data.get("login")
         return cls(
             name=name,
             headers={str(k): str(v) for k, v in headers.items()},
             owned_object_ids=[str(v) for v in owned],
+            login=LoginSpec.from_dict(login, name) if login is not None else None,
         )
 
 
@@ -211,6 +307,12 @@ class RulesOfEngagement:
             fields += [
                 (f"accounts[{account.name}].owned_object_ids", v) for v in account.owned_object_ids
             ]
+            if account.login is not None:
+                fields.append((f"accounts[{account.name}].login.url", account.login.url))
+                fields += [
+                    (f"accounts[{account.name}].login.fields", v)
+                    for v in account.login.fields.values()
+                ]
         unfilled = [name for name, value in fields if _has_placeholder(value)]
         if unfilled:
             raise ValueError(
@@ -252,7 +354,9 @@ TEMPLATE = {
     "notes": (
         "Only test systems you are authorized to test. 'accounts' is optional "
         "and is used only for authorization tests such as IDOR; remove it if "
-        "you have no test accounts."
+        "you have no test accounts. Instead of a pasted session header, an "
+        "account can carry a 'login' block (url, fields, fields_from_env) and "
+        "Paratz logs in and refreshes the session itself."
     ),
 }
 

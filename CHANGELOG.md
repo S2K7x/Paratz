@@ -10,13 +10,41 @@ Phase 6 **v0.4 — discovery & sessions** is in progress. Shipped so far: an HTM
 crawler (links + forms), **request-body injection** for SQLi, **path-segment
 injection** for SQLi, **path-segment IDOR** (REST-style object references),
 **path-segment reflected XSS**, **request-body IDOR** (object reference in a
-POST field), **JSON-body SQLi**, **JSON-body IDOR** and **form-body reflected
-XSS** (browser form submission). Still to come this version: scripted
-per-account login with session refresh,
-the headless-browser crawl (JS routes, captured XHR/fetch), and surfacing
+POST field), **JSON-body SQLi**, **JSON-body IDOR**, **form-body reflected
+XSS** (browser form submission) and **scripted per-account login with session
+refresh**. Still to come this version: the headless-browser crawl (JS routes, captured XHR/fetch), and surfacing
 discovered inputs in the reviewed "Threat model" plan. See D9.
 
 ### Added
+- **Sessions — scripted per-account login with session refresh (v0.4
+  slice)**. An authorized account no longer has to be a pasted session header
+  that expires mid-scan (after which every later IDOR probe silently ran logged
+  out and proved nothing). An account in the RoE may carry a `login` block
+  (`url`, `fields`, `fields_from_env`, `encoding` form/json, `token_json_field`
+  / `token_header` / `token_prefix` for bearer tokens, `failure_marker`,
+  `logged_out_marker`, `max_refreshes`, parsed into the new `LoginSpec`). The
+  new `sessions.py` `SessionManager` logs each such account in through the scope
+  check (an out-of-scope login URL is refused and never sent), keeps the
+  `Set-Cookie` cookies (merged with any static `Cookie`) or the JSON token, and
+  leaves an account whose login fails (error status, failure marker, no session
+  in the reply, unset environment variable) out of authorization testing with a
+  reported error. `SessionRefreshingHttpClient` wraps the scan's client: it
+  recognises an account from its session header, upgrades a stale one before
+  sending, and on a logged-out reply (401, the marker, or a redirect to the
+  login page) logs in again and retries once; a reply still "logged out" with a
+  fresh session is treated as authorization, not expiry, and is not refreshed
+  again. Hitting `max_refreshes` is reported as a run error. Logins run only
+  when exploitation is allowed and never mutate the RoE's own accounts.
+  `HttpResponse` gained `set_cookies` (every `Set-Cookie` line, including those
+  on followed in-scope redirects — where a login usually sets its session);
+  in-process fixtures may return `(status, body, headers)`. New
+  `RunResult.accounts_logged_in` / `session_refreshes`, a report and CLI line,
+  `login` / `session_refresh` / `sessions` audit records holding only account
+  names, outcomes and counts — never a credential or a session value. New
+  fixture `login_app.py` issues sessions valid for a few requests only; the
+  IDOR on `/profile` is still proven across expiries, the ownership-enforcing
+  `/account` stays negative, and with refresh disabled the run proves nothing
+  and says so.
 - **Request bodies — reflected XSS through a POST form field (v0.4 slice)**.
   The in-browser execution oracle now reaches a value carried in a
   form-encoded **POST body**, which a navigation (a GET) cannot reach. A new
