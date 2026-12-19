@@ -6,17 +6,48 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-Phase 6 **v0.4 — discovery & sessions** is in progress. Shipped so far: an HTML
-crawler (links + forms), **request-body injection** for SQLi, **path-segment
-injection** for SQLi, **path-segment IDOR** (REST-style object references),
-**path-segment reflected XSS**, **request-body IDOR** (object reference in a
-POST field), **JSON-body SQLi**, **JSON-body IDOR**, **form-body reflected
-XSS** (browser form submission), **scripted per-account login with session
-refresh** and the **headless-browser crawl** (JS-built routes, captured
-XHR/fetch calls). Still to come this version: surfacing discovered inputs in the
-reviewed "Threat model" plan. See D9.
+## [0.4.0] - 2026-12-19
+
+Phase 6 **v0.4 — discovery & sessions** is complete: an HTML crawler (links +
+forms), **request-body injection** for SQLi, **path-segment injection** for
+SQLi, **path-segment IDOR** (REST-style object references), **path-segment
+reflected XSS**, **request-body IDOR** (object reference in a POST field),
+**JSON-body SQLi**, **JSON-body IDOR**, **form-body reflected XSS** (browser
+form submission), **scripted per-account login with session refresh**, the
+**headless-browser crawl** (JS-built routes, captured XHR/fetch calls) and,
+last, **discovered inputs and scripted logins in the reviewed plan**. See D9.
+Re-scoring on the Juice Shop / crAPI baseline (Phase 2) still needs Docker and
+is not done (see `docs/daily-log/2026-12-19.md`).
 
 ### Added
+- **Plan — discovered inputs and scripted logins in the reviewed "Threat
+  model" (v0.4 slice)**. Until now a web-UI scan ran under a reviewed plan
+  that listed only the target URL's own query parameters, and the coordinator
+  turned discovery off under a plan. A UI scan of a parameter-less page
+  therefore tested nothing the crawler would have found. The plan screen now
+  offers **Discover inputs** (`POST /api/scan/discover`, same local-only, token
+  and Origin gates as a launch, plus acknowledged authorization). It runs
+  `plan.discover_for_plan`: the same read-only `Crawler` (GET only,
+  scope-checked, bounded), refused out of scope and at impact `off`, audited
+  to `plan-discovery.audit.jsonl` in the runs directory. Every discovered input
+  becomes its own approvable row per class, with a stable id naming its
+  location and URL (`coordinator.discovered_test_id`, e.g.
+  `sqli:form:body@http://host/comment`,
+  `idor:form:record:alice>bob@http://host/api/x`). Rows are SQLi on every
+  point, IDOR on path, form-body and JSON-body references, and XSS on query,
+  path and form-body points. JSON fields get no XSS row. The plan and the
+  coordinator build these points with one shared function
+  (`discovered_inputs` / `discovered_test_ids`), so they cannot disagree. A
+  launch with a plan reuses the reviewed crawl (`Coordinator(discovery=...)`,
+  `run_scan(discovery=...)`): the scan **never crawls again** under a plan, and
+  only approved discovered inputs are attacked. Unapproved inputs are listed
+  in `not_selected`. The `discovery` audit record carries `reviewed: true`. A
+  reviewed crawl is tied to the target, impact level, browser choice and a
+  hash of the RoE file, and lasts 30 minutes. After that its ids are rejected
+  as unknown. **Scripted logins** are plan rows too (`login:<account>`,
+  impact "sends this account's credentials"): unticked, the account is not
+  logged in and takes no part in authorization testing. Without a plan (the
+  CLI) nothing changes. New tests: `tests/test_plan_discovery.py`.
 - **Discovery — headless-browser crawl: JS routes and captured XHR/fetch calls
   (v0.4 slice)**. A single-page app whose API appears only in its script
   exposed nothing to the HTML crawler. With a browser probe, the crawler now

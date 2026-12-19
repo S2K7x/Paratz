@@ -8,6 +8,8 @@ adds these limits on top:
   here, so authorization stays a deliberate act in a file;
 - the target is checked against the RoE scope *before* anything starts;
 - the user reviews the test plan (``plan.py``) and only approved tests run;
+  an optional read-only discovery crawl (GET only, scope-checked) adds the
+  inputs it finds to that plan, and the scan reuses that reviewed crawl;
 - the impact level can only be lowered from the RoE's level, never raised;
 - one scan at a time, which the UI can stop (between two workers); each launch writes into a new folder under the runs
   directory (an existing folder is never reused or overwritten);
@@ -17,6 +19,7 @@ adds these limits on top:
 
 from __future__ import annotations
 
+import hashlib
 import re
 import threading
 import time
@@ -26,9 +29,12 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from .. import onboarding
+from ..audit import AuditLog
 from ..browser import build_browser
+from ..discovery import CrawlResult
+from ..http import UrllibHttpClient
 from ..llm import build_provider
-from ..plan import build_plan, selectable_ids
+from ..plan import DiscoveryRefused, build_plan, discover_for_plan, selectable_ids
 from ..roe import ImpactLevel, RulesOfEngagement
 from .live import live_summary
 from .runs import _audit_events, runs_in_directory
@@ -38,6 +44,11 @@ NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 MAX_TARGET_LEN = 2048
 MAX_PLAN_IDS = 500
 RECENT_EVENTS = 6
+# Plan-time discovery crawls are audited here, in the runs directory (a file,
+# not a run folder, so the dashboard does not list it as a scan).
+PLAN_DISCOVERY_AUDIT = "plan-discovery.audit.jsonl"
+# A reviewed crawl is reused by a launch only while it is this fresh.
+DISCOVERY_TTL_SECONDS = 30 * 60
 
 
 class LaunchError(Exception):
@@ -117,9 +128,17 @@ def preview(project: Path, target: str | None) -> dict[str, Any]:
 
 
 def plan_for(
-    project: Path, target: str | None, impact_level: str | None, browser: bool
+    project: Path,
+    target: str | None,
+    impact_level: str | None,
+    browser: bool,
+    manager: ScanManager | None = None,
 ) -> dict[str, Any]:
-    """The test plan a launch with these settings would run, for review."""
+    """The test plan a launch with these settings would run, for review.
+
+    With a ``manager`` holding a fresh discovery crawl for the same settings,
+    the plan also lists the inputs that crawl found.
+    """
     roe, state, message = load_roe(project)
     out: dict[str, Any] = {"ready": False, "message": "", "items": [], "target": target}
     if roe is None:
@@ -141,11 +160,21 @@ def plan_for(
     except LaunchError as exc:
         out["message"] = exc.message
         return out
-    items = build_plan(target, roe, browser and _browser_available())
+    discovery = manager.reviewed_discovery(target, roe, browser) if manager else None
+    items = build_plan(target, roe, browser and _browser_available(), discovery)
     out.update(
         ready=True,
         target=target,
         items=[t.to_dict() for t in items],
+        discovered=discovery is not None,
+        discovery={
+            "pages": len(discovery.pages),
+            "forms": len(discovery.forms),
+            "rendered_pages": len(discovery.rendered_pages),
+        }
+        if discovery is not None
+        else None,
+        can_discover=roe.impact_level.allows_exploitation,
         impact_level=roe.impact_level.value,
         max_requests_per_second=roe.max_requests_per_second,
         consensus_runs=roe.consensus_runs,
@@ -196,6 +225,82 @@ class ScanManager:
         # BrowserProbe instead of the real ones.
         self.http_factory = None
         self.browser_probe = None
+        # The latest plan-time discovery crawl: (key, finished_at, result).
+        self._discovery: tuple[tuple, float, CrawlResult] | None = None
+
+    # ---- plan-time discovery ---------------------------------------------
+    def _discovery_key(self, target: str, roe: RulesOfEngagement, browser: bool) -> tuple:
+        # Any change to the RoE file, the target, the impact level or the
+        # browser choice invalidates a reviewed crawl.
+        try:
+            digest = hashlib.sha256((self.project / onboarding.ROE_FILE).read_bytes()).hexdigest()
+        except OSError:
+            digest = ""
+        return (target, roe.impact_level.value, bool(browser), digest)
+
+    def reviewed_discovery(
+        self, target: str, roe: RulesOfEngagement, browser: bool
+    ) -> CrawlResult | None:
+        """The fresh discovery crawl for exactly these settings, if any."""
+        held = self._discovery
+        if held is None or not roe.impact_level.allows_exploitation:
+            return None
+        key, finished, crawl = held
+        if key != self._discovery_key(target, roe, browser):
+            return None
+        if time.time() - finished > DISCOVERY_TTL_SECONDS:
+            return None
+        return crawl
+
+    def discover(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Run the read-only discovery crawl for a plan; return the new plan.
+
+        Same gates as a launch (valid RoE, in-scope target, acknowledged
+        authorization, impact level not above the RoE's) plus: not while a
+        scan is running, and never at impact ``off``. The crawl sends GET
+        requests only and is written to the runs directory's
+        ``plan-discovery.audit.jsonl``.
+        """
+        target = body.get("target")
+        if not isinstance(target, str) or not target.strip():
+            raise LaunchError(400, "a target URL is required")
+        target = target.strip()
+        if len(target) > MAX_TARGET_LEN:
+            raise LaunchError(400, "the target URL is too long")
+        if body.get("acknowledged") is not True:
+            raise LaunchError(400, "confirm that you are authorized to test this target")
+        roe, state, message = load_roe(self.project)
+        if roe is None:
+            raise LaunchError(409, f"rules of engagement are not ready ({state}): {message}")
+        roe = self._impact(roe, body.get("impact_level"))
+        use_browser = body.get("browser", True) is not False
+        if self._job is not None and self._job.state == "running":
+            raise LaunchError(409, "a scan is running; discover inputs after it finishes")
+
+        http = (
+            self.http_factory()
+            if self.http_factory
+            else UrllibHttpClient(
+                max_requests_per_second=roe.max_requests_per_second,
+                scope_check=roe.scope.is_authorized,
+            )
+        )
+        built = None
+        browser = self.browser_probe if use_browser else None
+        if browser is None and use_browser and _browser_available():
+            built = browser = build_browser(enabled=True)
+        try:
+            self.runs_root.mkdir(parents=True, exist_ok=True)
+            crawl = discover_for_plan(
+                target, roe, http, AuditLog(self.runs_root / PLAN_DISCOVERY_AUDIT), browser
+            )
+        except DiscoveryRefused as exc:
+            raise LaunchError(422, str(exc)) from None
+        finally:
+            if built is not None and hasattr(built, "close"):
+                built.close()
+        self._discovery = (self._discovery_key(target, roe, use_browser), time.time(), crawl)
+        return plan_for(self.project, target, body.get("impact_level"), use_browser, manager=self)
 
     # ---- validation -----------------------------------------------------
     def _out_dir(self, name: str) -> Path:
@@ -227,8 +332,14 @@ class ScanManager:
             )
         return replace(roe, impact_level=level)
 
-    @staticmethod
-    def _approved(target: str, roe: RulesOfEngagement, browser: bool, plan: Any):
+    def _approved(
+        self,
+        target: str,
+        roe: RulesOfEngagement,
+        browser: bool,
+        plan: Any,
+        discovery: CrawlResult | None = None,
+    ):
         """The approved test ids, checked against the plan these settings give.
 
         No ``plan`` in the request means every test (API clients, as the CLI).
@@ -237,7 +348,9 @@ class ScanManager:
             return None
         if not isinstance(plan, list) or len(plan) > MAX_PLAN_IDS:
             raise LaunchError(400, "plan must be a list of test ids")
-        allowed = set(selectable_ids(build_plan(target, roe, browser and _browser_available())))
+        allowed = set(
+            selectable_ids(build_plan(target, roe, browser and _browser_available(), discovery))
+        )
         chosen = set()
         for tid in plan:
             if not isinstance(tid, str) or tid not in allowed:
@@ -270,7 +383,13 @@ class ScanManager:
         if not isinstance(name, str):
             raise LaunchError(400, "the scan name must be text")
         use_browser = body.get("browser", True) is not False
-        approved = self._approved(target, roe, use_browser, body.get("plan"))
+        # A reviewed discovery crawl is only used with a reviewed plan.
+        discovery = (
+            self.reviewed_discovery(target, roe, use_browser)
+            if body.get("plan") is not None
+            else None
+        )
+        approved = self._approved(target, roe, use_browser, body.get("plan"), discovery)
 
         models_file = self.project / onboarding.MODELS_FILE
         try:
@@ -293,7 +412,7 @@ class ScanManager:
             self._stop = threading.Event()
             self._thread = threading.Thread(
                 target=self._run,
-                args=(job, roe, out_dir, provider, use_browser, self._stop, approved),
+                args=(job, roe, out_dir, provider, use_browser, self._stop, approved, discovery),
                 name=f"paratz-scan-{job.name}",
                 daemon=True,
             )
@@ -301,7 +420,15 @@ class ScanManager:
         return job
 
     def _run(
-        self, job: ScanJob, roe, out_dir: Path, provider, use_browser: bool, stop, approved=None
+        self,
+        job: ScanJob,
+        roe,
+        out_dir: Path,
+        provider,
+        use_browser: bool,
+        stop,
+        approved=None,
+        discovery=None,
     ) -> None:
         from ..scanning import run_scan
 
@@ -318,6 +445,7 @@ class ScanManager:
                 http=self.http_factory() if self.http_factory else None,
                 stop=stop,
                 approved=approved,
+                discovery=discovery,
             )
             job.authorized = result.authorized
             job.proven = sum(1 for f in result.findings if f.is_reportable)

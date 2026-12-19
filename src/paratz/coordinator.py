@@ -31,7 +31,7 @@ from .audit import AuditLog
 from .browser.base import BrowserProbe
 from .browser.noop import NoopBrowserProbe
 from .consensus import ConsensusPolicy, dedup, run_with_consensus
-from .discovery import Crawler
+from .discovery import Crawler, CrawlResult
 from .findings import Finding, max_severity
 from .http import HttpClient, TransportError, UrllibHttpClient
 from .knowledge import IDOR_METHODOLOGY
@@ -300,6 +300,132 @@ def json_idor_probes(json_points: list[InjectionPoint], accounts: list[Account])
     return body_idor_probes([p for p in json_points if p.location == "json"], accounts)
 
 
+def discovered_test_id(
+    vuln_class: str,
+    location: str,
+    url: str,
+    param: str,
+    attacker: str | None = None,
+    victim: str | None = None,
+) -> str:
+    """Stable id of one test on a *discovered* input (v0.4 plan surfacing).
+
+    Unlike :func:`test_id` (a parameter of the target URL itself) a discovered
+    input is named by its location and the exact URL it lives on, so two forms
+    with a ``q`` field on different pages are two separate, separately
+    approvable tests: ``sqli:form:q@http://host/search``.
+    """
+    pair = f":{attacker}>{victim}" if attacker is not None else ""
+    return f"{vuln_class}:{location}:{param}{pair}@{url}"
+
+
+def login_test_id(account: str) -> str:
+    """Plan id of an account's scripted login (it sends the credentials)."""
+    return f"login:{account}"
+
+
+@dataclass
+class DiscoveredInputs:
+    """The injection points one crawl turned up, by where they live.
+
+    Built once by :func:`discovered_inputs` from a :class:`CrawlResult`, so the
+    reviewed plan (``plan.py``) and the coordinator list exactly the same
+    points and never disagree on what a scan would test.
+    """
+
+    query: list[InjectionPoint] = field(default_factory=list)  # links / GET forms
+    form: list[InjectionPoint] = field(default_factory=list)  # POST form bodies
+    json: list[InjectionPoint] = field(default_factory=list)  # JSON bodies
+    path: list[InjectionPoint] = field(default_factory=list)  # REST-style ids
+
+    def count(self) -> int:
+        return len(self.query) + len(self.form) + len(self.json) + len(self.path)
+
+
+def discovered_inputs(crawl: CrawlResult, known: list[InjectionPoint]) -> DiscoveredInputs:
+    """Turn a crawl into injection points, leaving out ``known`` query points."""
+    out = DiscoveredInputs()
+    existing = {(p.url, p.param) for p in known}
+    for url, param, value in crawl.input_points():
+        if (url, param) in existing:
+            continue
+        existing.add((url, param))
+        out.query.append(InjectionPoint(url=url, param=param, value=value))
+    seen: set[tuple[str, str]] = set()
+    for action, param, value, siblings in crawl.body_input_points():
+        if (action, param) in seen:
+            continue
+        seen.add((action, param))
+        out.form.append(
+            InjectionPoint(
+                url=action,
+                param=param,
+                value=value,
+                location="form",
+                method="POST",
+                siblings=siblings,
+            )
+        )
+    for action, param, value, siblings in crawl.json_input_points():
+        out.json.append(
+            InjectionPoint(
+                url=action,
+                param=param,
+                value=value,
+                location="json",
+                method="POST",
+                siblings=siblings,
+            )
+        )
+    for url, param, value, index in crawl.path_input_points():
+        out.path.append(
+            InjectionPoint(
+                url=url,
+                param=param,
+                value=value,
+                location="path",
+                method="GET",
+                segment_index=index,
+            )
+        )
+    return out
+
+
+def point_id(vuln_class: str, point: InjectionPoint) -> str:
+    return discovered_test_id(vuln_class, point.location, point.url, point.param)
+
+
+def probe_id(probe: IdorProbe) -> str:
+    return discovered_test_id(
+        "idor", probe.location, probe.url, probe.param, probe.attacker.name, probe.victim.name
+    )
+
+
+def discovered_idor_probes(inputs: DiscoveredInputs, accounts: list[Account]) -> list[IdorProbe]:
+    """IDOR probes over discovered path, form-body and JSON-body references."""
+    return (
+        path_idor_probes(inputs.path, accounts)
+        + body_idor_probes(inputs.form, accounts)
+        + json_idor_probes(inputs.json, accounts)
+    )
+
+
+def discovered_test_ids(inputs: DiscoveredInputs, accounts: list[Account], xss: bool) -> list[str]:
+    """Every test id a scan would run on ``inputs``, in run order, de-duplicated.
+
+    SQLi on every discovered point; IDOR on path/body/JSON references (two
+    accounts needed); reflected XSS on query, path and form-body points (a JSON
+    reply is not rendered as a page) when a real browser is available.
+    """
+    ids: list[str] = []
+    for p in inputs.query + inputs.form + inputs.json + inputs.path:
+        ids.append(point_id("sqli", p))
+    ids += [probe_id(p) for p in discovered_idor_probes(inputs, accounts)]
+    if xss:
+        ids += [point_id("xss", p) for p in inputs.query + inputs.path + inputs.form]
+    return list(dict.fromkeys(ids))
+
+
 def _parse_param_names(reply: str) -> list[str]:
     """Extract candidate parameter names from an untrusted model reply.
 
@@ -348,8 +474,14 @@ class Coordinator:
         browser: BrowserProbe | None = None,
         stop: threading.Event | None = None,
         approved: set[str] | None = None,
+        discovery: CrawlResult | None = None,
     ):
         self.roe = roe
+        # The crawl the user reviewed with the plan (``plan.discover_for_plan``).
+        # Under a reviewed plan the coordinator never crawls itself: it tests
+        # only the approved inputs of this crawl, so nothing runs that the user
+        # did not see. Ignored without a plan (the CLI crawls as before).
+        self.discovery = discovery
         # Set from another thread to stop the scan between two workers (the
         # request in flight finishes; nothing new is sent after it).
         self.stop = stop
@@ -445,23 +577,33 @@ class Coordinator:
             return self.approved is None or tid in self.approved
 
         all_points = injection_points(target)
+        exploitation = self.roe.impact_level.allows_exploitation
         not_selected: list[str] = []
+        # Inputs of the reviewed crawl (only under a plan, and only when the
+        # impact level allows exploitation: "impact off" stays traffic-free).
+        reviewed: DiscoveredInputs | None = None
+        if self.approved is not None and self.discovery is not None and exploitation:
+            reviewed = discovered_inputs(self.discovery, all_points)
         if self.approved is not None:
             # Only tests the user could select count as left out: without a
             # real browser the plan offers no XSS test, so none was declined.
-            kinds = ("sqli",) if isinstance(self.browser, NoopBrowserProbe) else ("sqli", "xss")
+            real_browser = not isinstance(self.browser, NoopBrowserProbe)
+            kinds = ("sqli", "xss") if real_browser else ("sqli",)
             every = [test_id(k, p.param) for k in kinds for p in all_points]
             every += [
                 test_id("idor", p.param, p.attacker.name, p.victim.name)
                 for p in idor_probes(target, self.roe.accounts)
             ]
+            if exploitation:
+                every += [login_test_id(a.name) for a in self.roe.accounts if a.login is not None]
+            if reviewed is not None:
+                every += discovered_test_ids(reviewed, self.roe.accounts, real_browser)
             not_selected = sorted({t for t in every if t not in self.approved})
             self.audit.record(
                 "plan_approved",
                 approved=sorted(self.approved)[:200],
                 not_selected=not_selected[:200],
             )
-        exploitation = self.roe.impact_level.allows_exploitation
 
         findings: list[Finding] = []
         errors: list[str] = []
@@ -470,17 +612,6 @@ class Coordinator:
         discovered_forms = 0
         rendered_pages = 0
         captured_requests = 0
-        # Request-body SQLi points (discovered POST-form fields). Like
-        # crawl-discovered query points they only exist on the unrestricted CLI
-        # path, and they feed the SQLi stage only (XSS/IDOR over bodies land in
-        # a later slice).
-        body_points: list[InjectionPoint] = []
-        # Path-segment SQLi points (discovered REST-style ids, e.g. /item/1).
-        # Same gate and staging as body points.
-        path_points: list[InjectionPoint] = []
-        # JSON-body SQLi points (discovered POST forms declaring
-        # enctype="application/json"). Same gate and staging as body points.
-        json_points: list[InjectionPoint] = []
 
         def stopped() -> bool:
             if self.stop is None or not self.stop.is_set():
@@ -497,15 +628,21 @@ class Coordinator:
         # "impact off" stays traffic-free). An account whose login fails is left
         # out of authorization testing and reported as an error.
         accounts = list(self.roe.accounts)
+        # Under a reviewed plan a scripted login is a test like any other: an
+        # account whose login was left out is not logged in (no credentials are
+        # sent) and takes no part in authorization testing.
+        if self.approved is not None:
+            accounts = [a for a in accounts if a.login is None or approved(login_test_id(a.name))]
         sessions: SessionManager | None = None
         if exploitation and any(a.login is not None for a in accounts) and not stopped():
+            scripted = sum(1 for a in accounts if a.login is not None)
             sessions = SessionManager(self.http, self.roe.scope.is_authorized, self.audit)
             accounts, login_errors = sessions.login_all(accounts)
             errors.extend(login_errors)
             ctx.http = SessionRefreshingHttpClient(self.http, sessions)
             self.audit.record(
                 "sessions",
-                scripted=sum(1 for a in self.roe.accounts if a.login is not None),
+                scripted=scripted,
                 logged_in=sessions.logged_in,
                 failed=len(login_errors),
                 usable_accounts=len(accounts),
@@ -526,10 +663,12 @@ class Coordinator:
 
         # v0.4 discovery & sessions — crawl: turn the application's own pages
         # into injection points. Read-only (GET), scope-checked and bounded (see
-        # discovery.Crawler). Only on the unrestricted CLI path: under a reviewed
-        # plan nothing runs that the user did not see, so crawl-found points are
-        # not attacked (same gate as the model-guided IDOR step), and only when
-        # the impact level permits exploitation, to keep "impact off" traffic-free.
+        # discovery.Crawler), and only when the impact level permits
+        # exploitation, to keep "impact off" traffic-free. Without a plan (the
+        # CLI) the coordinator crawls and tests everything it finds. Under a
+        # reviewed plan it never crawls: the crawl the user reviewed (if any)
+        # is reused and only the inputs they approved are tested.
+        crawl: CrawlResult | None = None
         if self.approved is None and exploitation and not stopped():
             crawl = Crawler(
                 http=self.http,
@@ -541,82 +680,55 @@ class Coordinator:
                 # become inputs. The no-op probe renders nothing, so skip it.
                 browser=None if isinstance(self.browser, NoopBrowserProbe) else self.browser,
             ).crawl([target, *mapped["endpoints"]])
+            found = discovered_inputs(crawl, all_points)
+        elif reviewed is not None:
+            crawl = self.discovery
+            found = reviewed
+        else:
+            found = DiscoveredInputs()
+        crawl_query: list[InjectionPoint] = found.query
+        body_points = found.form
+        json_points = found.json
+        path_points = found.path
+        if crawl is not None:
             crawled_pages = len(crawl.pages)
             discovered_forms = len(crawl.forms)
             rendered_pages = len(crawl.rendered_pages)
             captured_requests = crawl.captured_requests
-            existing = {(p.url, p.param) for p in all_points}
-            added = 0
-            for url, param, value in crawl.input_points():
-                if (url, param) in existing:
-                    continue
-                existing.add((url, param))
-                all_points.append(InjectionPoint(url=url, param=param, value=value))
-                added += 1
-            # Discovered POST-form fields become request-body SQLi points.
-            body_seen: set[tuple[str, str]] = set()
-            for action, param, value, siblings in crawl.body_input_points():
-                if (action, param) in body_seen:
-                    continue
-                body_seen.add((action, param))
-                body_points.append(
-                    InjectionPoint(
-                        url=action,
-                        param=param,
-                        value=value,
-                        location="form",
-                        method="POST",
-                        siblings=siblings,
-                    )
-                )
-            # Discovered JSON-encoded POST forms become JSON-body SQLi points.
-            for action, param, value, siblings in crawl.json_input_points():
-                json_points.append(
-                    InjectionPoint(
-                        url=action,
-                        param=param,
-                        value=value,
-                        location="json",
-                        method="POST",
-                        siblings=siblings,
-                    )
-                )
-            # Discovered REST-style path identifiers become path SQLi points.
-            for url, param, value, index in crawl.path_input_points():
-                path_points.append(
-                    InjectionPoint(
-                        url=url,
-                        param=param,
-                        value=value,
-                        location="path",
-                        method="GET",
-                        segment_index=index,
-                    )
-                )
             self.audit.record(
                 "discovery",
                 pages=crawled_pages,
                 forms=discovered_forms,
                 rendered_pages=rendered_pages,
                 captured_requests=captured_requests,
-                known_points=len(all_points) - added,
-                new_points=added,
+                known_points=len(all_points),
+                new_points=len(crawl_query),
                 body_points=len(body_points),
                 json_points=len(json_points),
                 path_points=len(path_points),
+                reviewed=reviewed is not None,
             )
 
-        # Query points are plan-selectable; body points only exist on the
-        # unrestricted CLI path (approved is None), so both run here together.
+        def chosen(cls: str, pts: list[InjectionPoint]) -> list[InjectionPoint]:
+            # Discovered points: all of them without a plan, else the approved.
+            if self.approved is None:
+                return list(pts)
+            return [p for p in pts if point_id(cls, p) in self.approved]
+
+        # The target's own query points are named by parameter; discovered
+        # points by location and URL (both plan-selectable).
+        sqli_body = chosen("sqli", body_points)
+        sqli_json = chosen("sqli", json_points)
+        sqli_path = chosen("sqli", path_points)
         points = [p for p in all_points if approved(test_id("sqli", p.param))]
-        points += body_points + json_points + path_points
+        points += chosen("sqli", crawl_query) + sqli_body + sqli_json + sqli_path
         self.audit.record(
             "stage",
             name="sqli",
             planned=len(points),
-            body_points=len(body_points),
-            json_points=len(json_points),
-            path_points=len(path_points),
+            body_points=len(sqli_body),
+            json_points=len(sqli_json),
+            path_points=len(sqli_path),
         )
         for point in points:
             # Spawn a fresh worker per injection point (and per consensus run):
@@ -667,24 +779,22 @@ class Coordinator:
             for p in idor_probes(target, accounts, extra_params=extra_params)
             if approved(test_id("idor", p.param, p.attacker.name, p.victim.name))
         ]
-        # Path-segment IDOR over REST-style ids the crawler discovered. Like the
-        # other crawl-found points these only exist on the unrestricted CLI path
-        # (``approved is None`` — so ``path_points`` is empty under a reviewed
-        # plan); the real-id substitution and the differential oracle do the
-        # proving, so no model is trusted to create a finding.
-        path_idor = path_idor_probes(path_points, accounts)
+
+        # IDOR over object references the crawler discovered: REST-style path
+        # ids, POST form-body fields and JSON-body fields. Without a plan all of
+        # them run; under a reviewed plan only the approved probes (by location,
+        # URL and account pair). The real-id substitution and the differential
+        # oracle do the proving, so no model is trusted to create a finding.
+        def chosen_probes(found: list[IdorProbe]) -> list[IdorProbe]:
+            if self.approved is None:
+                return found
+            return [p for p in found if probe_id(p) in self.approved]
+
+        path_idor = chosen_probes(path_idor_probes(path_points, accounts))
         probes += path_idor
-        # Body-field IDOR over object references the crawler found in POST forms.
-        # Like the other crawl-found probes these exist only on the unrestricted
-        # CLI path (``approved is None`` — so ``body_points`` is empty under a
-        # reviewed plan); the real-id substitution and the differential oracle do
-        # the proving, so no model is trusted to create a finding.
-        body_idor = body_idor_probes(body_points, accounts)
+        body_idor = chosen_probes(body_idor_probes(body_points, accounts))
         probes += body_idor
-        # JSON-field IDOR over object references in discovered JSON-encoded POST
-        # forms. Same gate as body probes (``json_points`` is empty under a
-        # reviewed plan); the differential oracle does the proving.
-        json_idor = json_idor_probes(json_points, accounts)
+        json_idor = chosen_probes(json_idor_probes(json_points, accounts))
         probes += json_idor
         self.audit.record(
             "stage",
@@ -728,10 +838,12 @@ class Coordinator:
             for p in all_points
             if approved(test_id("xss", p.param))
         ]
+        xss_points += [
+            XssPoint(url=p.url, param=p.param, value=p.value) for p in chosen("xss", crawl_query)
+        ]
         # Discovered REST-style path identifiers also become XSS points: the
         # browser oracle loads the URL with a payload substituted into the one
-        # path segment. Like body/path SQLi points they come only from discovery
-        # (the unrestricted scan path), so they are not plan-filtered here.
+        # path segment. Under a reviewed plan only the approved ones.
         xss_path_points = [
             XssPoint(
                 url=p.url,
@@ -740,13 +852,13 @@ class Coordinator:
                 location="path",
                 segment_index=p.segment_index,
             )
-            for p in path_points
+            for p in chosen("xss", path_points)
         ]
         xss_points += xss_path_points
         # Discovered POST-form fields also become XSS points: the browser
         # submits the form with a payload in the one field (siblings replayed)
-        # and the execution oracle watches the rendered response. Same gate as
-        # body SQLi points (``body_points`` is empty under a reviewed plan).
+        # and the execution oracle watches the rendered response. Under a reviewed
+        # plan only the approved ones.
         # JSON-body points are not XSS points: a browser does not render a JSON
         # reply as a page.
         xss_body_points = [
@@ -757,7 +869,7 @@ class Coordinator:
                 location="form",
                 siblings=dict(p.siblings),
             )
-            for p in body_points
+            for p in chosen("xss", body_points)
         ]
         xss_points += xss_body_points
         self.audit.record(
@@ -812,9 +924,9 @@ class Coordinator:
         # With the impact level off, workers list each point and send nothing:
         # report 0 tested, never "N tested, 0 found".
         tested = (len(points), len(probes), len(xss_points)) if exploitation else (0, 0, 0)
-        body_tested = len(body_points) if exploitation else 0
-        json_tested = len(json_points) if exploitation else 0
-        path_tested = len(path_points) if exploitation else 0
+        body_tested = len(sqli_body) if exploitation else 0
+        json_tested = len(sqli_json) if exploitation else 0
+        path_tested = len(sqli_path) if exploitation else 0
         idor_path_tested = len(path_idor) if exploitation else 0
         idor_body_tested = len(body_idor) if exploitation else 0
         idor_json_tested = len(json_idor) if exploitation else 0

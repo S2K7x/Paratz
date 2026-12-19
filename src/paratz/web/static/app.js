@@ -733,7 +733,7 @@ function updatePlan() {
   st.classList.remove("err");
   if (!meta.launch.enabled) st.textContent = `Launching from this page is off: ${meta.launch.reason || "read-only viewer"}. Run it in a terminal: ${cliCommand()}`;
   else if (running) st.textContent = "A scan is running — wait for it to finish (see Live run).";
-  else if (!boxes.length) st.textContent = "No test applies: Paratz tests the query parameters of the target URL (e.g. /search?q=test). Approving only maps the target.";
+  else if (!boxes.length) st.textContent = "No test applies yet: the target URL has no query parameters (e.g. /search?q=test). Use Discover inputs to find forms, API calls and path ids, or approve to only map the target.";
   else if (!chosen) st.textContent = "Select at least one test, or go back.";
   else st.textContent = "";
 }
@@ -745,7 +745,14 @@ function renderPlan(p) {
   const parts = [p.target, `impact ${p.impact_level}`];
   if (draft.name) parts.push(`→ ${draft.name}`);
   $("plan-target").textContent = parts.join(" · ");
-  $("plan-tag").textContent = `${p.items.length} item${p.items.length === 1 ? "" : "s"} · from the target URL + your RoE`;
+  const source = p.discovered
+    ? `from the target URL, your RoE and discovery (${p.discovery.pages} page${p.discovery.pages === 1 ? "" : "s"}, ${p.discovery.forms} form${p.discovery.forms === 1 ? "" : "s"})`
+    : "from the target URL + your RoE";
+  $("plan-tag").textContent = `${p.items.length} item${p.items.length === 1 ? "" : "s"} · ${source}`;
+  const disc = $("plan-discover");
+  disc.hidden = !p.can_discover;
+  disc.disabled = !meta.launch.enabled;
+  disc.textContent = p.discovered ? "Discover again" : "Discover inputs";
   $("plan-items").replaceChildren(...p.items.map((t, i) => {
     const input = el("input");
     input.type = "checkbox";
@@ -808,8 +815,28 @@ async function approvePlan() {
   }
 }
 
+async function discoverInputs() {
+  if (!draft) return;
+  const btn = $("plan-discover");
+  btn.disabled = true;
+  $("plan-status").classList.remove("err");
+  $("plan-status").textContent = "Discovering inputs (read-only crawl of in-scope pages)…";
+  try {
+    const p = await postJson("/api/scan/discover", {
+      target: draft.target, impact_level: draft.impact_level, browser: draft.browser, acknowledged: draft.acknowledged,
+    });
+    if (!p.ready) { planEmpty(`This plan cannot run: ${p.message}.`); return; }
+    renderPlan(p);
+  } catch (err) {
+    $("plan-status").classList.add("err");
+    $("plan-status").textContent = `Discovery failed: ${err.message}`;
+    btn.disabled = false;
+  }
+}
+
 function initPlan() {
   $("plan-approve").addEventListener("click", approvePlan);
+  $("plan-discover").addEventListener("click", discoverInputs);
   $("plan-all").addEventListener("click", () => { for (const b of planChecks()) b.checked = true; updatePlan(); });
   $("plan-none").addEventListener("click", () => { for (const b of planChecks()) b.checked = false; updatePlan(); });
 }
@@ -822,11 +849,16 @@ function shortUrl(u) {
   try { const x = new URL(u); return `${x.pathname}${x.search}`; } catch (_) { return u || ""; }
 }
 function pointText(v) {
-  // The point's URL without the tested parameter, shown as "/path?param=".
+  // The point's URL without the tested parameter, shown as "/path?param=";
+  // a discovered body field as "POST /path · field", a path id as "/path [path[2]]".
   let path = shortUrl(v.url);
   try { path = new URL(v.url).pathname; } catch (_) { /* keep the raw value */ }
   let s = v.param ? `${path}?${v.param}=` : path;
-  if (v.attacker) s += ` · ${v.attacker} → ${v.victim}`;
+  if (v.location === "form") s = `POST ${path} · ${v.param}`;
+  else if (v.location === "json") s = `POST ${path} (JSON) · ${v.param}`;
+  else if (v.location === "path") s = `${path} [${v.param}]`;
+  else if (v.location === "login") s = `${v.attacker} @ ${path}`;
+  if (v.attacker && v.victim) s += ` · ${v.attacker} → ${v.victim}`;
   return s;
 }
 function workerRow(dotCls, id, stage, text, result, resultCls) {

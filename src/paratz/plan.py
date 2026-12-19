@@ -8,6 +8,15 @@ in the audit log. Without a plan (``paratz scan``), every test runs as before.
 The plan is computed from exactly what the coordinator uses — the query
 parameters of the target URL and the accounts in the rules of engagement — so
 it never promises a test the scan would not run, and never hides one it would.
+
+v0.4 adds two kinds of rows. **Scripted logins** (an account with a ``login``
+block) are listed as their own tests, since a login sends credentials: an
+unticked login is not performed and that account is left out. **Discovered
+inputs**: on request the user can first run a read-only discovery crawl
+(:func:`discover_for_plan`, GET only, scope-checked, bounded); every link
+parameter, form field, JSON field and REST-style path id it finds becomes one
+row per test class, and the coordinator then reuses that same crawl (it does
+not crawl again under a plan) and tests only the approved inputs.
 """
 
 from __future__ import annotations
@@ -15,10 +24,39 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from .coordinator import idor_probes, injection_points, test_id
+from .audit import AuditLog
+from .browser.base import BrowserProbe
+from .coordinator import (
+    DiscoveredInputs,
+    discovered_idor_probes,
+    discovered_inputs,
+    idor_probes,
+    injection_points,
+    login_test_id,
+    point_id,
+    probe_id,
+    test_id,
+)
+from .discovery import Crawler, CrawlResult
+from .http import HttpClient
 from .roe import RulesOfEngagement
 
-__all__ = ["CLASSES", "PlannedTest", "build_plan", "selectable_ids", "test_id"]
+__all__ = [
+    "CLASSES",
+    "DiscoveryRefused",
+    "PlannedTest",
+    "build_plan",
+    "discover_for_plan",
+    "selectable_ids",
+    "test_id",
+]
+
+_WHERE = {
+    "query": "a query parameter of a discovered link or GET form",
+    "form": "a field of a discovered POST form (sent in the request body)",
+    "json": "a field of a discovered JSON request body",
+    "path": "an identifier-shaped segment of a discovered URL path",
+}
 
 CLASSES = {
     "sqli": {
@@ -38,7 +76,55 @@ CLASSES = {
         "validator": "the payload must execute in a headless browser",
         "impact": "non-destructive",
     },
+    "login": {
+        "label": "Scripted login",
+        "validator": "none — it sets up the account's session; it proves nothing",
+        "impact": "sends this account's credentials to the login URL",
+    },
 }
+
+
+class DiscoveryRefused(Exception):
+    """A discovery crawl that must not run (scope, impact level)."""
+
+
+def discover_for_plan(
+    target: str,
+    roe: RulesOfEngagement,
+    http: HttpClient,
+    audit: AuditLog,
+    browser: BrowserProbe | None = None,
+) -> CrawlResult:
+    """Run the read-only discovery crawl whose inputs the plan will list.
+
+    The same ``Crawler`` a ``paratz scan`` runs — GET only, every URL checked
+    against the RoE scope before it is fetched, bounded — seeded with the
+    target. It attacks nothing; it only finds inputs for the user to review.
+    Refused when the target is out of scope or the impact level is ``off``
+    (which promises no traffic at all).
+    """
+    decision = roe.scope.authorize(target)
+    if not decision.allowed:
+        raise DiscoveryRefused(f"refused: {decision.reason}")
+    if not roe.impact_level.allows_exploitation:
+        raise DiscoveryRefused("impact level off: discovery sends no traffic")
+    audit.record(
+        "plan_discovery_start",
+        target=target,
+        authorized_by=roe.authorized_by,
+        impact_level=roe.impact_level.value,
+    )
+    crawl = Crawler(
+        http=http, authorize=roe.scope.is_authorized, audit=audit, browser=browser
+    ).crawl([target])
+    audit.record(
+        "plan_discovery_end",
+        target=target,
+        pages=len(crawl.pages),
+        forms=len(crawl.forms),
+        rendered_pages=len(crawl.rendered_pages),
+    )
+    return crawl
 
 
 @dataclass
@@ -55,17 +141,35 @@ class PlannedTest:
     note: str | None = None
     attacker: str | None = None
     victim: str | None = None
+    # Where the input lives: "target" (a parameter of the target URL) or, for a
+    # discovered one, "query" | "form" | "json" | "path"; "login" for a login.
+    location: str = "target"
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
 
-def build_plan(target: str, roe: RulesOfEngagement, browser_available: bool) -> list[PlannedTest]:
-    """Every test the coordinator would run against ``target``, in run order."""
+def build_plan(
+    target: str,
+    roe: RulesOfEngagement,
+    browser_available: bool,
+    discovery: CrawlResult | None = None,
+) -> list[PlannedTest]:
+    """Every test the coordinator would run against ``target``, in run order.
+
+    ``discovery`` is the reviewed crawl (:func:`discover_for_plan`); its inputs
+    are listed only when the impact level allows exploitation, exactly as the
+    coordinator only tests them then.
+    """
     points = injection_points(target)
     exploit = roe.impact_level.allows_exploitation
     off_note = None if exploit else "impact level off: the point is listed, no attack is sent"
     plan: list[PlannedTest] = []
+    found = (
+        discovered_inputs(discovery, points)
+        if discovery is not None and exploit
+        else DiscoveredInputs()
+    )
 
     def item(cls: str, **fields: Any) -> PlannedTest:
         info = CLASSES[cls]
@@ -75,6 +179,25 @@ def build_plan(target: str, roe: RulesOfEngagement, browser_available: bool) -> 
             validator=info["validator"],
             impact=info["impact"],
             **fields,
+        )
+
+    for account in roe.accounts:
+        if account.login is None:
+            continue
+        plan.append(
+            item(
+                "login",
+                id=login_test_id(account.name),
+                url=account.login.url,
+                param=None,
+                attacker=account.name,
+                why=f"Account '{account.name}' logs itself in ({account.login.encoding} "
+                "login) and its session is refreshed if it expires. Untick it to keep "
+                "this account out of the scan.",
+                available=exploit,
+                note=None if exploit else "impact level off: nobody logs in",
+                location="login",
+            )
         )
 
     for p in points:
@@ -87,6 +210,18 @@ def build_plan(target: str, roe: RulesOfEngagement, browser_available: bool) -> 
                 why=f"Query parameter '{p.param}' of the target URL; if it reaches a SQL "
                 "query, true and false conditions answer differently.",
                 note=off_note,
+            )
+        )
+    for p in found.query + found.form + found.json + found.path:
+        plan.append(
+            item(
+                "sqli",
+                id=point_id("sqli", p),
+                url=p.url,
+                param=p.param,
+                why=f"Discovered: '{p.param}' is {_WHERE[p.location]}; if it reaches a "
+                "SQL query, true and false conditions answer differently.",
+                location=p.location,
             )
         )
 
@@ -124,7 +259,32 @@ def build_plan(target: str, roe: RulesOfEngagement, browser_available: bool) -> 
                     note=off_note,
                 )
             )
+        seen_discovered: set[str] = set()
+        for probe in discovered_idor_probes(found, roe.accounts):
+            tid = probe_id(probe)
+            if tid in seen_discovered:
+                continue
+            seen_discovered.add(tid)
+            plan.append(
+                item(
+                    "idor",
+                    id=tid,
+                    url=probe.url,
+                    param=probe.param,
+                    attacker=probe.attacker.name,
+                    victim=probe.victim.name,
+                    why=f"Discovered: '{probe.param}' is {_WHERE[probe.location]} and may "
+                    f"reference an object: account '{probe.attacker.name}' tries to read "
+                    f"objects owned by '{probe.victim.name}'.",
+                    location=probe.location,
+                )
+            )
 
+    xss_note = (
+        None
+        if browser_available
+        else "needs a browser to be proven (pip install 'paratz[browser]')"
+    )
     for p in points:
         plan.append(
             item(
@@ -134,9 +294,22 @@ def build_plan(target: str, roe: RulesOfEngagement, browser_available: bool) -> 
                 param=p.param,
                 why=f"Query parameter '{p.param}' may be echoed into the page.",
                 available=browser_available,
-                note=off_note
-                if browser_available
-                else "needs a browser to be proven (pip install 'paratz[browser]')",
+                note=off_note if browser_available else xss_note,
+            )
+        )
+    # A JSON reply is not rendered as a page, so JSON fields are no XSS points.
+    for p in found.query + found.path + found.form:
+        plan.append(
+            item(
+                "xss",
+                id=point_id("xss", p),
+                url=p.url,
+                param=p.param,
+                why=f"Discovered: '{p.param}' is {_WHERE[p.location]} and may be echoed "
+                "into the page.",
+                available=browser_available,
+                note=xss_note,
+                location=p.location,
             )
         )
     return plan

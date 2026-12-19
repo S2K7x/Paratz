@@ -158,7 +158,7 @@ paratz scan --target URL --roe paratz.roe.json --out-dir paratz-out/my-scan</pre
       <section class="screen" id="plan" hidden>
         <div class="eyebrow">03 — Consent surface</div>
         <h1>Review before anything runs.</h1>
-        <p class="lede">This is your plan, built from the target URL and your rules of engagement. Untick anything you don't want tested. Nothing is sent until you approve.</p>
+        <p class="lede">This is your plan, built from the target URL and your rules of engagement. Untick anything you don't want tested. No attack is sent until you approve. <b>Discover inputs</b> first runs a read-only crawl of in-scope pages (GET only) so the forms, API calls and path ids it finds can be reviewed here too.</p>
 
         <div id="plan-empty" hidden>
           <div class="block xc">
@@ -175,6 +175,7 @@ paratz scan --target URL --roe paratz.roe.json --out-dir paratz-out/my-scan</pre
             <div class="plan-tools">
               <button type="button" class="link" id="plan-all">Select all</button>
               <button type="button" class="link" id="plan-none">Select none</button>
+              <button type="button" class="link" id="plan-discover" hidden>Discover inputs</button>
             </div>
             <div id="plan-items"></div>
           </div>

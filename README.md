@@ -51,6 +51,18 @@ with why it applies and how it is proven. Untick what you don't want, then
 approve: only the approved tests run, and the choice is written to the audit
 log.
 
+If the target URL carries no parameters (or you want the rest of the app),
+click **Discover inputs** first. Paratz runs the same read-only crawl as
+`paratz scan`: GET requests only, each URL checked against your scope, bounded,
+written to `plan-discovery.audit.jsonl` in the runs directory. Every link
+parameter, form field, JSON field and REST-style path id it finds becomes its
+own row, per test class and account pair. The scan then reuses that reviewed
+crawl and does not crawl again, so only inputs you saw and approved are
+attacked. Discovery is not offered at impact `off`. A changed RoE, or a crawl
+older than 30 minutes, has to be discovered again. Accounts that log
+themselves in are rows too, because a login sends credentials. Untick one and
+that account does not log in and is left out of the scan.
+
 Once launched, the **Live run** screen (`#/live`) follows the scan from its
 audit log: coverage per class, the workers, and what was proven or dropped.
 **Stop scan** ends it after the worker in progress; the report is still

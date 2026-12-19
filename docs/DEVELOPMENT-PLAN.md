@@ -18,7 +18,7 @@ Phase 2  Validation (PoC, go/no-go)[next: baseline first]
 Phase 3  Scoping (PRD, MVP)        [done]  -> docs/PRD.md
 Phase 4  Design (arch, ADRs, threat model) [done] -> docs/
 Phase 5  Project setup (repo, CI, governance) [done]
-Phase 6  Iterative build -> MVP (v0.x) [in progress: v0.4]
+Phase 6  Iterative build -> MVP (v0.x) [in progress: v0.5]
 Phase 7  Tests & benchmark bench
 Phase 8  Alpha -> Beta -> RC
 Phase 9  Launch 1.0
@@ -80,7 +80,7 @@ Small increments, each runnable. Order:
 | **v0.1** [done] | CLI + RoE + deny-by-default scope + findings model + SARIF + audit + coordinator + mapper; safe stubs (offline) | Strix, PentAGI, XBOW idea, Shannon rule |
 | **v0.2** [done] | Real coordinator + ephemeral workers; SQLi end to end with a deterministic boolean-differential validator; HTTP client (tagged, rate-limited); report. Tested offline against an in-process vulnerable fixture | XBOW (idea), Shannon |
 | **v0.3** [done] | IDOR (A/B accounts) + XSS (headless browser); consensus; dedup | RunSybil, BugBunny, XBOW |
-| **v0.4** [in progress] | **Discovery & sessions**: crawler (links, forms — **done**; JS routes, captured XHR/fetch calls via the headless browser — **done**); request bodies (form — **done** for SQLi, IDOR and XSS; JSON — **done** for SQLi and IDOR; JSON is not an XSS surface) and path segments (**done** for SQLi, IDOR and XSS) become test inputs for SQLi/XSS/IDOR; scripted login per account (form or JSON, cookie or bearer token) with session refresh — **done**; the threat-model plan covers the new inputs — next | Strix, Shannon, RunSybil |
+| **v0.4** [done] | **Discovery & sessions**: crawler (links, forms — **done**; JS routes, captured XHR/fetch calls via the headless browser — **done**); request bodies (form — **done** for SQLi, IDOR and XSS; JSON — **done** for SQLi and IDOR; JSON is not an XSS surface) and path segments (**done** for SQLi, IDOR and XSS) become test inputs for SQLi/XSS/IDOR; scripted login per account (form or JSON, cookie or bearer token) with session refresh — **done**; the threat-model plan covers the new inputs (opt-in read-only discovery crawl at plan time; logins are plan rows) — **done** | Strix, Shannon, RunSybil |
 | v0.5 | **API engine**: OpenAPI/Swagger import; authorization matrix of N roles (anonymous, user, admin, custom) × endpoints, proven by a differential validator — horizontal BOLA/IDOR and vertical privilege escalation; mass assignment; then GraphQL (introspection, per-field/per-object authorization) | Escape, RunSybil, XBOW |
 | v0.6 | GitHub Action, severity gate; fix re-test by replaying the PoC (regression: a fixed finding is re-checked on every later scan) | Shannon, Strix, Cantina |
 | v0.7 | White-box: source analysis + reconciliation with live (e.g. a mapped `/api/users/{id}` is traced to its controller, a missing authorization check becomes a test the validator proves) | Shannon, Aikido |
@@ -250,9 +250,21 @@ scoped: the real probe aborts every out-of-scope request and records but never
 sends any non-`GET`/`HEAD` call. Offline, a literal-only script model stands in
 for the JS engine (it can find fewer inputs than a browser, never invent one);
 an opt-in test checks the same against real headless Chromium.
-Remaining v0.4 work: (d) surfacing discovered inputs (and scripted logins) in
-the reviewed plan so the UI can approve them — the last v0.4 slice. Version
-stays 0.3.0 until v0.4 is complete.
+Twelfth slice shipped: **discovered inputs and scripted logins in the reviewed
+plan** (d). On the Threat model screen the user can first run a read-only
+discovery crawl (the same `Crawler`: GET only, scope-checked, bounded, refused
+at impact `off`, audited). Every discovered input becomes an approvable row
+with a stable id naming its location and URL, and every scripted login is a
+row, since it sends credentials. The scan reuses that reviewed crawl and never
+crawls again under a plan, so only inputs the user saw and approved are
+attacked. An unticked login means that account stays out. Plan and coordinator
+share one function for building the points, so the plan cannot promise or hide
+a test.
+
+**v0.4 shipped (0.4.0).** All of discovery & sessions landed and is proven
+offline. **Blocked:** re-scoring on the Phase 2 baseline (Juice Shop, crAPI)
+needs Docker and network access to a lab target, which the automated build
+environment does not have. It stays open under Phase 2, step 1.
 
 ## Phase 7 — Tests & benchmark bench (continuous from v0.2)
 Unit/integration tests; engine bench (vulnerable lab + 104 XBOW challenges, then
@@ -296,15 +308,15 @@ Major versions with migration guides and a deprecation policy.
 Announce end of support, final release, archive the repo, point to alternatives.
 
 ## Next concrete action
-1. **Phase 2, step 1**: baseline — scan Juice Shop and crAPI with Paratz v0.3,
-   write `research/09-baseline.md` with the Phase 7 metrics.
-2. **Phase 6, v0.4**: discovery & sessions. The HTML crawler (links + forms),
-   **form-body SQLi**, **path-segment SQLi/IDOR/XSS**, **form-body IDOR** and
-   **JSON-body SQLi/IDOR**, **form-body XSS**, **scripted login with session
-   refresh** and the **headless-browser crawl** shipped (`discovery.py`,
-   `http.RequestSpec`, `BrowserProbe.submit` / `render`, `sessions.py`). Next:
-   surface discovered inputs and scripted logins in the reviewed plan (d), then
-   re-score on the baseline and close v0.4 (0.4.0).
+1. **Phase 2, step 1**: baseline — scan Juice Shop and crAPI with Paratz v0.3
+   and v0.4, write `research/09-baseline.md` with the Phase 7 metrics. Needs
+   Docker and a lab network, so it cannot run in the automated daily build.
+2. **Phase 6, v0.5**: API engine. v0.4 (discovery & sessions) shipped as
+   0.4.0. Next, first slice: **OpenAPI/Swagger import**. A local spec file's
+   paths, parameters and JSON request bodies become the same `InjectionPoint`
+   / `RequestSpec` inputs the crawler produces (query, path, json), so they
+   feed SQLi/IDOR/XSS and appear in the reviewed plan. Then the N-role
+   authorization matrix.
 
 Phase 2, step 2 (Strix, Shannon, PentAGI side by side) follows, then confirm
 D4–D7.

@@ -69,7 +69,8 @@ MAX_BODY_BYTES = 16 * 1024
 TOKEN_HEADER = "X-Paratz-Token"
 # The only write actions: launch a scan, and stop the running one. Both carry
 # the same guards (local client, token, Origin, JSON).
-WRITE_PATHS = ("/api/scans", "/api/scans/active/stop")
+# Endpoints that send traffic or start/stop a scan: local client, token, Origin.
+WRITE_PATHS = ("/api/scans", "/api/scans/active/stop", "/api/scan/discover")
 
 LOOPBACK_NAMES = {"127.0.0.1", "localhost", "::1"}
 WILDCARD_BINDS = {"", "0.0.0.0", "::"}
@@ -216,6 +217,7 @@ class ParatzHandler(BaseHTTPRequestHandler):
                     (query.get("target") or [""])[0] or None,
                     (query.get("impact") or [""])[0] or None,
                     (query.get("browser") or ["1"])[0] != "0",
+                    manager=self.manager,
                 ),
             )
             return
@@ -320,6 +322,15 @@ class ParatzHandler(BaseHTTPRequestHandler):
             body = None
         if not isinstance(body, dict):
             self._error(HTTPStatus.BAD_REQUEST, "the body must be a JSON object")
+            return
+        if path == "/api/scan/discover":
+            # A read-only crawl for the plan: answers the updated plan.
+            try:
+                plan = self.manager.discover(body)
+            except LaunchError as exc:
+                self._error(HTTPStatus(exc.status), exc.message)
+                return
+            self._json(HTTPStatus.OK, plan)
             return
         try:
             job = self.manager.start(body) if path == "/api/scans" else self.manager.stop()
