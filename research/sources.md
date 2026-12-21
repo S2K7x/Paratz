@@ -40,6 +40,35 @@
 - https://www.runsybil.com/ , https://www.runsybil.com/platform , https://www.runsybil.com/company
 - https://www.runsybil.com/post/runsybil-raises-40m-to-build-the-ai-native-platform-for-offensive-security
 
+## ARTEX (consulted on 2026-12-14)
+
+Dates/figures are third-party reported and **unverified** by us. See
+`09-artex.md`.
+
+- Community fork READMEs (architecture, gates, config — read verbatim):
+  https://github.com/christian-posta/artex ,
+  https://raw.githubusercontent.com/christian-posta/artex/main/README.md ;
+  continuation https://github.com/BaaRai/ARTEX (upstream `Autumn-27/ARTEX`, AGPL-3.0)
+- Threat reporting (misuse, FBI/vendor advisories):
+  https://www.microsoft.com/en-us/security/blog/2026/11/25/what-defenders-need-to-know-artex-agentic-ai-framework-threat-actors-abuse/ ,
+  https://www.sentinelone.com/blog/artex-unmasked-the-rise-of-ai-powered-artex-in-cybercrime-espionage/ ,
+  https://www.picussecurity.com/resource/blog/artex-in-the-wild-how-threat-actors-weaponize-an-ai-pentesting-agent ,
+  https://industrialcyber.co/industrial-cyber-attacks/fbi-warns-hackers-weaponizing-artex-ai-framework-to-automate-attacks-on-energy-manufacturing-telecom/
+- Analyst framing (agentic pentest frameworks as attack infrastructure):
+  https://cloudsecurityalliance.org/blog/2026/11/18/artex-and-autonomous-offensive-frameworks ,
+  https://labs.cloudsecurityalliance.org/research/csa-research-note-artex-agentic-pentest-frameworks-in-the-wi/
+
+## Tooling & providers (consulted on 2026-12-14)
+
+- LiteLLM providers (prefixes/env vars): https://docs.litellm.ai/docs/providers ,
+  Z.ai/GLM: https://docs.litellm.ai/docs/providers/zai
+- Agent Skills (SKILL.md format, progressive disclosure):
+  https://www.anthropic.com/engineering/equipping-agents-for-the-real-world-with-agent-skills ,
+  https://agentskills.io/specification
+- Open-source pentest tooling landscape 2026:
+  https://www.esecurityplanet.com/applications/open-source-penetration-testing-tools/ ,
+  ProjectDiscovery chain (subfinder/httpx/katana/nuclei): https://docs.projectdiscovery.io/
+
 ## Licenses
 - https://fossa.com/resources/license-compliance-tools/license-compatibility-checker/agpl-3-0-vs-apache-2-0/
 - https://fossa.com/resources/license-compliance-tools/license-compatibility-checker/agpl-3-0-vs-mit/
