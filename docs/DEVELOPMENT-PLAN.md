@@ -81,7 +81,7 @@ Small increments, each runnable. Order:
 | **v0.2** [done] | Real coordinator + ephemeral workers; SQLi end to end with a deterministic boolean-differential validator; HTTP client (tagged, rate-limited); report. Tested offline against an in-process vulnerable fixture | XBOW (idea), Shannon |
 | **v0.3** [done] | IDOR (A/B accounts) + XSS (headless browser); consensus; dedup | RunSybil, BugBunny, XBOW |
 | **v0.4** [done] | **Discovery & sessions**: crawler (links, forms — **done**; JS routes, captured XHR/fetch calls via the headless browser — **done**); request bodies (form — **done** for SQLi, IDOR and XSS; JSON — **done** for SQLi and IDOR; JSON is not an XSS surface) and path segments (**done** for SQLi, IDOR and XSS) become test inputs for SQLi/XSS/IDOR; scripted login per account (form or JSON, cookie or bearer token) with session refresh — **done**; the threat-model plan covers the new inputs (opt-in read-only discovery crawl at plan time; logins are plan rows) — **done** | Strix, Shannon, RunSybil |
-| v0.5 | **API engine**: OpenAPI/Swagger import — **done**; authorization matrix of N roles × endpoints, proven by a differential validator — horizontal BOLA/IDOR and vertical privilege escalation — **done for `GET`** (anonymous as a tested role: open); mass assignment; then GraphQL (introspection, per-field/per-object authorization) | Escape, RunSybil, XBOW |
+| v0.5 | **API engine**: OpenAPI/Swagger import — **done**; authorization matrix of N roles × endpoints, proven by a differential validator — horizontal BOLA/IDOR and vertical privilege escalation — **done for `GET`**, including `anonymous` as a tested role; mass assignment; then GraphQL (introspection, per-field/per-object authorization) | Escape, RunSybil, XBOW |
 | v0.6 | GitHub Action, severity gate; fix re-test by replaying the PoC (regression: a fixed finding is re-checked on every later scan) | Shannon, Strix, Cantina |
 | v0.7 | White-box: source analysis + reconciliation with live (e.g. a mapped `/api/users/{id}` is traced to its controller, a missing authorization check becomes a test the validator proves) | Shannon, Aikido |
 | v0.8 | Advanced auth (TOTP/OTP/SSO), memory across runs (endpoints, stack, roles, what was tested) | RunSybil, PentAGI |
@@ -290,6 +290,14 @@ must not be followed with an administrator's session. `all_objects` rules settle
 limit (d): roles meant to read every object are not probed for IDOR, and accounts
 with different roles are probed only where such a rule applies.
 
+Third slice shipped: **`anonymous` as a tested role**, which settles limit (e). A
+rule can name a `restricted_text` that only the restricted page contains. The
+anonymous differential confirms a missing login check (CWE-306) only if a request
+without credentials gets exactly the allowed account's reply, twice, that reply
+has the text and no password field, and a missing page lacks the text. Rules
+without a text are listed as not tested without logging in. The same change fixes
+scripted logins dropping an account's `role`.
+
 Known limits, for the next slices: (a) discovered and imported **query**
 parameters are not IDOR probes yet (path, form and JSON ones are). Adding them as they are
 would report `?page=2` on any page behind a login, so they need a way to tell a
@@ -299,9 +307,9 @@ integer rejects it (a miss, never a false finding); (c) SQLi and XSS requests
 carry no session, so endpoints behind a login are only reached by IDOR; (d)
 content every *logged-in* user may read, but anonymous users may not, still
 looks like an IDOR to the two-account oracle unless an `all_objects` rule says
-so; (e) a restricted page that anyone can read without logging in is "not
-concluded", since it cannot be told from a login page without a further
-declaration; (f) role checks compare whole replies, so a page that differs per
+so; (e) a restricted page that anyone can read without logging in is proven only
+where the rule has a `restricted_text`, and the proof is as good as that text;
+(f) role checks compare whole replies, so a page that differs per
 reader is "not concluded", and `POST` operations are not role-checked.
 
 ## Phase 7 — Tests & benchmark bench (continuous from v0.2)
@@ -350,11 +358,9 @@ Announce end of support, final release, archive the repo, point to alternatives.
    and v0.4, write `research/09-baseline.md` with the Phase 7 metrics. Needs
    Docker and a lab network, so it cannot run in the automated daily build.
 2. **Phase 6, v0.5**: API engine. OpenAPI/Swagger import and the `GET`
-   authorization matrix are done. Next, third slice: close the matrix's gaps,
-   limits (e) and (a) listed under v0.5. For (e), let a rule name a text only
-   the restricted page contains, so `anonymous` becomes a tested role. For (a),
-   probe discovered query parameters for IDOR without mistaking a page number
-   for an object reference. Then mass assignment, which writes data and
+   authorization matrix (with `anonymous`) are done. Next, fourth slice: limit
+   (a) listed under v0.5, probe discovered query parameters for IDOR without
+   mistaking a page number for an object reference. Then mass assignment, which writes data and
    therefore needs its own safety design.
 
 Phase 2, step 2 (Strix, Shannon, PentAGI side by side) follows, then confirm

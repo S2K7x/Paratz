@@ -161,7 +161,7 @@ def to_markdown(result: RunResult) -> str:
             "",
             (
                 "Each role that the access rules leave out of a page requested that page "
-                "(`GET` only). *Not concluded* is neither a finding nor a pass: check it "
+                "(`GET` only); `anonymous` is a request without credentials. *Not concluded* is neither a finding nor a pass: check it "
                 "by hand."
             ),
             "",

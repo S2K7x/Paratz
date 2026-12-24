@@ -15,7 +15,7 @@ from paratz.http import HttpResponse, InProcessHttpClient, TransportError
 from paratz.plan import build_plan, discover_for_plan, selectable_ids
 from paratz.report import to_markdown
 from paratz.roe import AccessRule, RulesOfEngagement
-from paratz.validators.access import AccessValidator
+from paratz.validators.access import AccessValidator, AnonymousAccessValidator
 from paratz.web.live import live_summary
 
 BASE = "http://localhost"
@@ -167,6 +167,115 @@ class TestMatrix(_Case):
         result = self.scan(self.roe(admin_only("/admin/users")), http=Broken(make_app()))
         self.assertEqual(self.outcomes(result), {("/admin/users", "user"): "not tested"})
         self.assertEqual(len(result.errors), 1)
+
+
+def reserved(path: str, text: str) -> dict:
+    return {"path": path, "roles": ["admin"], "restricted_text": text}
+
+
+class TestAnonymous(_Case):
+    """The ``anonymous`` role: a reserved page served without any login."""
+
+    def scan_as_anonymous(self, *rules, **extra):
+        return self.scan(self.roe(rules, accounts=(ADMIN,), **extra))
+
+    def test_open_page_is_proven_and_protected_ones_are_denied(self):
+        result = self.scan_as_anonymous(
+            reserved("/admin/export", "alice;1200"),
+            reserved("/admin/audit", "login root"),
+            reserved("/admin/payroll", "Payroll:"),
+        )
+        self.assertEqual(
+            self.outcomes(result),
+            {
+                ("/admin/export", "anonymous"): "escalation proven",
+                ("/admin/audit", "anonymous"): "denied",
+                ("/admin/payroll", "anonymous"): "denied",
+            },
+        )
+        (finding,) = result.findings
+        self.assertTrue(finding.is_reportable)
+        self.assertEqual((finding.cwe, finding.target), ("CWE-306", f"{BASE}/admin/export"))
+        self.assertIn("Without any credentials", finding.reproduction)
+        self.assertNotIn("alice;1200", self.audit.read_text("utf-8") + to_markdown(result))
+
+    def test_undecidable_pages_are_never_reported(self):
+        cases = {
+            "/admin/export": ("not on the page", "does not contain"),
+            "/admin/news": ("Internal news", "other content"),
+            "/shell/home": ("Back office", "does not exist"),
+            "/admin/gone": ("x", "HTTP 404"),
+        }
+        result = self.scan_as_anonymous(*(reserved(p, t) for p, (t, _) in cases.items()))
+        self.assertEqual(result.findings, [])
+        self.assertEqual(len(result.access_cells), len(cases))
+        for cell in result.access_cells:
+            self.assertEqual(cell.outcome, "not concluded", cell.url)
+            self.assertIn(cases[cell.url.removeprefix(BASE)][1], cell.detail)
+
+    def test_without_a_text_the_role_is_noted_not_tested(self):
+        result = self.scan_as_anonymous(*admin_only("/admin/export"))
+        self.assertEqual((result.findings, result.access_cells), ([], []))
+        self.assertIn("not tested without logging in", to_markdown(result))
+
+    def test_safety_controls_apply(self):
+        rule = reserved("/admin/export", "alice;1200")
+        result = self.scan_as_anonymous(rule, impact_level="off")
+        self.assertEqual((self.seen, result.access_cells), ([], []))
+        result = self.scan_as_anonymous(rule, denied=["/admin/*"])
+        self.assertEqual(result.access_cells, [])
+        self.assertFalse([p for _, p, _ in self.seen if p.startswith("/admin")])
+
+    def test_plan_row_is_needed_to_run_it(self):
+        roe = self.roe([reserved("/admin/export", "alice;1200")])
+        row = f"access:anonymous@{BASE}/admin/export"
+        plan = build_plan(ROOT, roe, browser_available=False)
+        self.assertIn(row, selectable_ids(plan))
+        self.assertIn("without credentials", next(t.why for t in plan if t.id == row))
+        result = self.scan(roe, approved={row})
+        self.assertEqual([f.cwe for f in result.findings], ["CWE-306"])
+        result = self.scan(roe, approved={f"access:user@{BASE}/admin/export"})
+        self.assertIn(row, result.not_selected)
+        self.assertEqual(result.findings, [])
+
+
+class TestAnonymousControls(unittest.TestCase):
+    def validate(self, reply, privileged=None):
+        class Client(InProcessHttpClient):
+            def request(self, method, url, params=None, headers=None, data=None, **kw):
+                return reply(url, (headers or {}).get("S"))
+
+        headers = {"S": "r"} if privileged is None else privileged
+        return AnonymousAccessValidator().validate(
+            Client(None), f"{BASE}/a", f"{BASE}/missing", "Admin", "admin", headers
+        )
+
+    def undecided(self, reason, reply, **kwargs):
+        result = self.validate(reply, **kwargs)
+        self.assertFalse(result.confirmed)
+        self.assertIn(reason, result.inconclusive)
+
+    def test_expired_session_and_a_text_the_login_page_has(self):
+        page = 'Admin login <INPUT name="p" type="password">'
+        self.undecided(
+            "password field",
+            lambda url, who: HttpResponse(200, page if url.endswith("/a") else "none", url=url),
+        )
+
+    def test_not_reproduced(self):
+        replies = iter(["Admin", "Admin", "none", "changed"])
+        self.undecided("second request", lambda url, who: HttpResponse(200, next(replies), url=url))
+
+    def test_allowed_account_without_credentials(self):
+        self.undecided(
+            "no credentials", lambda url, who: HttpResponse(200, "Admin", url=url), privileged={}
+        )
+
+    def test_redirect_to_a_login_page_is_a_denial(self):
+        result = self.validate(
+            lambda url, who: HttpResponse(200, "Admin", url=url if who else f"{BASE}/login")
+        )
+        self.assertEqual((result.confirmed, result.inconclusive), (False, ""))
 
 
 class TestSafety(_Case):
@@ -327,6 +436,11 @@ class TestRoe(_Case):
             {"path": "/a", "roles": []},
             {"path": "/a", "roles": "admin"},
             {"path": "/a", "role": ["admin"]},
+            {"path": "/a", "restricted_text": "x"},
+            {"path": "/a", "all_objects": ["a"], "restricted_text": "x"},
+            {"path": "/a", "roles": ["anonymous"], "restricted_text": "x"},
+            {"path": "/a", "roles": ["a"], "restricted_text": " "},
+            {"path": "/a", "roles": ["a"], "restricted_text": 3},
         ):
             with self.subTest(rule=rule), self.assertRaises(ValueError):
                 self.roe([rule])

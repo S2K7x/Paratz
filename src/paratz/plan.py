@@ -76,7 +76,8 @@ CLASSES = {
     "access": {
         "label": "Privilege escalation",
         "validator": "a role your access rules leave out gets the same page as an "
-        "allowed role; anonymous and missing-page requests must differ",
+        "allowed role; a missing page must differ, and so must an anonymous request "
+        "unless your rule names a text only the restricted page has",
         "impact": "read-only requests",
     },
     "xss": {
@@ -326,8 +327,12 @@ def build_plan(
                 attacker=cell.actor.name,
                 victim=cell.privileged.name,
                 why=f"Your access rules do not give the role '{cell.actor.role}' this page: "
-                f"'{cell.actor.name}' requests it, compared with '{cell.privileged.name}' "
-                f"(role '{cell.privileged.role}').",
+                + (
+                    "it is requested without credentials"
+                    if cell.is_anonymous
+                    else f"'{cell.actor.name}' requests it"
+                )
+                + f", compared with '{cell.privileged.name}' (role '{cell.privileged.role}').",
                 available=exploit,
                 note=off_note,
                 location="page",

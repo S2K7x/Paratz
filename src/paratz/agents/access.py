@@ -10,8 +10,8 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from ..findings import Finding, Severity, Status
-from ..roe import Account
-from ..validators.access import AccessValidator
+from ..roe import ANONYMOUS, Account
+from ..validators.access import AccessValidator, AnonymousAccessValidator
 from .base import Agent, AgentContext
 
 MISSING_PAGE = "paratz-no-such-page"
@@ -22,6 +22,11 @@ class AccessProbe:
     url: str
     actor: Account  # the role under test, which the policy does not allow
     privileged: Account  # an account whose role is allowed
+    restricted_text: str = ""  # only for the anonymous role, which needs it
+
+    @property
+    def is_anonymous(self) -> bool:
+        return self.actor.role == ANONYMOUS
 
     @property
     def control_url(self) -> str:
@@ -57,16 +62,28 @@ class AccessAgent(Agent):
             return []
 
         role, allowed = probe.actor.role, probe.privileged.role
-        validator = AccessValidator()
-        result = validator.validate(
-            ctx.http,
-            probe.url,
-            probe.control_url,
-            role=role,
-            actor_headers=probe.actor.headers,
-            privileged_role=allowed,
-            privileged_headers=probe.privileged.headers,
-        )
+        validator: AccessValidator | AnonymousAccessValidator
+        if probe.is_anonymous:
+            validator = AnonymousAccessValidator()
+            result = validator.validate(
+                ctx.http,
+                probe.url,
+                probe.control_url,
+                restricted_text=probe.restricted_text,
+                privileged_role=allowed,
+                privileged_headers=probe.privileged.headers,
+            )
+        else:
+            validator = AccessValidator()
+            result = validator.validate(
+                ctx.http,
+                probe.url,
+                probe.control_url,
+                role=role,
+                actor_headers=probe.actor.headers,
+                privileged_role=allowed,
+                privileged_headers=probe.privileged.headers,
+            )
         self.confirmed, self.inconclusive = result.confirmed, result.inconclusive
         ctx.audit.record(
             "validate",
@@ -82,9 +99,23 @@ class AccessAgent(Agent):
         )
         if not result.confirmed:
             return []
+        if probe.is_anonymous:
+            title = f"Missing login check: a page reserved for '{allowed}' is open to anyone"
+            how = "Without any credentials, send"
+            fix = (
+                "Require a login and check the role on the server for every request to this "
+                "endpoint, and deny by default. An unpublished URL is not a control."
+            )
+        else:
+            title = f"Privilege escalation: role '{role}' can read a page reserved for others"
+            how = f"Authenticate as '{probe.actor.name}' (role '{role}') and send"
+            fix = (
+                "Check the role on the server for every request to this endpoint, and "
+                "deny by default. Hiding the link in the interface is not a control."
+            )
         return [
             Finding(
-                title=f"Privilege escalation: role '{role}' can read a page reserved for others",
+                title=title,
                 severity=Severity.HIGH,
                 target=probe.url,
                 cwe=validator.cwe,
@@ -92,15 +123,11 @@ class AccessAgent(Agent):
                 confidence=0.99,
                 description=result.detail,
                 reproduction=(
-                    f"Authenticate as '{probe.actor.name}' (role '{role}') and send "
-                    f"GET {probe.url}. The response is identical to the one "
+                    f"{how} GET {probe.url}. The response is identical to the one "
                     f"'{probe.privileged.name}' (role '{allowed}') receives. "
                     f"Technique: {result.technique}."
                 ),
-                remediation=(
-                    "Check the role on the server for every request to this endpoint, and "
-                    "deny by default. Hiding the link in the interface is not a control."
-                ),
+                remediation=fix,
                 evidence=result.evidence,
                 signature=f"access:{probe.url}:{role}",
             )

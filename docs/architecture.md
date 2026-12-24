@@ -58,7 +58,9 @@ Rationale and sources are in `research/03-architecture-and-techniques.md` and
   nothing, and the spec cannot choose the host.
 - **Authorization matrix** (`access.py`, v0.5): turns account roles and the RoE's
   `access_rules` into (page, role) checks for `AccessAgent` / `AccessValidator`,
-  and drops IDOR probes the declared policy allows. The operator states what is
+  and drops IDOR probes the declared policy allows. A rule with a
+  `restricted_text` also tests `anonymous`, a request without credentials
+  (`AnonymousAccessValidator`, CWE-306). The operator states what is
   *intended*; the validator establishes what the application *does*. Paratz never
   infers the intended policy.
 - **Validators** (`validators/`): deterministic, non-LLM experiments that

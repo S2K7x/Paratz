@@ -247,17 +247,21 @@ class AccessRule:
 
     - ``roles``: the only roles meant to read this path. Another role that
       reads it is a vertical privilege escalation.
+    - ``restricted_text``: a text that only the restricted page contains. It
+      lets Paratz test the page without any credentials too: without it, a page
+      open to everyone cannot be told from a login page. Needs ``roles``.
     - ``all_objects``: the roles meant to read *every* object under this path,
       whoever owns it (a support team, or every user for a shared catalogue).
       They are not probed for IDOR there; an empty list means nobody.
 
-    ``path`` is a glob matched like ``scope.denied_paths``. For each of the two
-    settings, the first rule that matches the path and carries it applies.
+    ``path`` is a glob matched like ``scope.denied_paths``. For ``roles`` and for
+    ``all_objects``, the first rule that matches the path and carries it applies.
     """
 
     path: str
     roles: list[str] | None = None
     all_objects: list[str] | None = None
+    restricted_text: str = ""
 
     @classmethod
     def from_dict(cls, data: object) -> AccessRule:
@@ -268,7 +272,7 @@ class AccessRule:
             raise ValueError(f"access rule: 'path' must start with '/', got {path!r}")
         where = f"access rule {path!r}"
         # A misspelt key would silently drop part of the policy.
-        unknown = sorted(set(data) - {"path", "roles", "all_objects"})
+        unknown = sorted(set(data) - {"path", "roles", "all_objects", "restricted_text"})
         if unknown:
             raise ValueError(f"{where}: unknown setting(s) {', '.join(map(str, unknown))}")
         roles, all_objects = (
@@ -281,7 +285,16 @@ class AccessRule:
             raise ValueError(f"{where}: give 'roles' and/or 'all_objects'")
         if roles is not None and not roles:
             raise ValueError(f"{where}: 'roles' must name at least one role")
-        return cls(path=path, roles=roles, all_objects=all_objects)
+        text = _optional_str(data, "restricted_text", where).strip()
+        if data.get("restricted_text") is not None:
+            if not text:
+                raise ValueError(f"{where}: 'restricted_text' must not be empty")
+            if roles is None or ANONYMOUS in (r.lower() for r in roles):
+                raise ValueError(
+                    f"{where}: 'restricted_text' needs 'roles', without {ANONYMOUS!r}: it "
+                    "tests whether the page can be read without logging in"
+                )
+        return cls(path=path, roles=roles, all_objects=all_objects, restricted_text=text)
 
     @property
     def is_literal(self) -> bool:

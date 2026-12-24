@@ -152,6 +152,12 @@ class TestSessionManagerLogin(unittest.TestCase):
         self.assertEqual(resp.status, 200)
         self.assertIn("alice", resp.body)
 
+    def test_login_keeps_the_role(self):
+        alice = account("alice")
+        alice.role = "admin"
+        (live,), errors = self.manager().login_all([alice])
+        self.assertEqual((live.role, errors), ("admin", []))
+
     def test_login_does_not_mutate_the_roe_account(self):
         original = account("alice")
         usable, _ = self.manager().login_all([original])
@@ -393,6 +399,17 @@ class TestCoordinatorScriptedLogin(unittest.TestCase):
             target=f"{BASE}/account?id=1",
         )
         self.assertEqual(self.idor(result), [])
+
+    def test_roles_survive_a_scripted_login(self):
+        # Losing them would drop the matrix and report an administrator's
+        # legitimate read of a user's record as an IDOR.
+        data = roe_data(form_login("alice"), form_login("bob"))
+        data["accounts"][0]["role"], data["accounts"][1]["role"] = "admin", "user"
+        data["access_rules"] = [{"path": "/profile*", "roles": ["admin"]}]
+        result = self.scan(data)
+        self.assertEqual([f.cwe for f in result.findings], ["CWE-862"])
+        self.assertEqual([c.role for c in result.access_cells], ["user"])
+        self.assertIn("role admin reads an object of the role user", to_markdown(result))
 
     def test_failed_login_leaves_the_account_out_and_is_reported(self):
         result = self.scan(roe_data(form_login("alice"), form_login("bob", "wrong")))

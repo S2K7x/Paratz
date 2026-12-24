@@ -19,7 +19,7 @@ from urllib.parse import quote, urldefrag, urlsplit
 from .agents.access import AccessProbe
 from .agents.idor import IdorProbe
 from .discovery import CrawlResult
-from .roe import AccessRule, Account, RulesOfEngagement
+from .roe import ANONYMOUS, AccessRule, Account, RulesOfEngagement
 
 
 @dataclass
@@ -50,7 +50,11 @@ def access_plan(
     accounts: list[Account],
     crawl: CrawlResult | None = None,
 ) -> AccessPlan:
-    """Every (endpoint, role) cell to test: roles a rule leaves out, one each."""
+    """Every (endpoint, role) cell to test: roles a rule leaves out, one each.
+
+    ``anonymous`` (no credentials) is one of those roles where the rule has a
+    ``restricted_text``; otherwise a note says it was not tested.
+    """
     plan = AccessPlan()
     rules = [r for r in roe.access_rules if r.roles is not None]
     if not rules:
@@ -66,6 +70,7 @@ def access_plan(
             by_role.setdefault(account.role, account)
 
     used: set[int] = set()
+    no_text: set[int] = set()
     for url in dict.fromkeys(urls):
         index = next((i for i, r in enumerate(rules) if r.covers(url)), None)
         if index is None:
@@ -83,7 +88,19 @@ def access_plan(
         if not actors:
             plan.notes.append(f"GET {url}: no usable account has a role the rule leaves out")
         plan.probes += [AccessProbe(url, actor, privileged) for actor in actors]
+        text = rules[index].restricted_text
+        if text:
+            plan.probes.append(
+                AccessProbe(url, Account(ANONYMOUS, role=ANONYMOUS), privileged, text)
+            )
+        elif ANONYMOUS not in allowed:
+            no_text.add(index)
     for index, rule in enumerate(rules):
+        if index in no_text:
+            plan.notes.append(
+                f"rule {rule.path}: not tested without logging in; give the rule a "
+                "'restricted_text' that only the restricted page contains"
+            )
         if index not in used:
             plan.notes.append(
                 f"rule {rule.path}: no GET endpoint is known under it; name exact pages "

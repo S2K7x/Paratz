@@ -105,6 +105,7 @@ account, and `access_rules`:
     {"name": "alice", "role": "user", "headers": {"Cookie": "session=..."}, "owned_object_ids": ["1"]}
   ],
   "access_rules": [
+    {"path": "/admin/export", "roles": ["admin"], "restricted_text": "Export of all accounts"},
     {"path": "/admin/*", "roles": ["admin"]},
     {"path": "/news/*", "all_objects": ["user", "admin"]}
   ]
@@ -115,12 +116,21 @@ account, and `access_rules`:
   requests each page there, and an escalation is reported only if it gets
   exactly what the allowed account gets, twice, while an anonymous request and a
   request for a page that does not exist do not.
+- `restricted_text` (optional, with `roles`): a text that only the restricted
+  page contains, as it appears in the page's source. Paratz then also requests
+  the page **without logging in**, shown as the role `anonymous`. Pick
+  something the login page and the menus do not show: a page open to everyone
+  cannot be told from a login page otherwise. A missing login check is reported
+  only if the reply is exactly the allowed account's, twice, contains the text
+  and has no password field, while a page that does not exist lacks the text.
+  Rules without it are listed as not tested without logging in.
 - `all_objects`: roles meant to read every object there, whoever owns it. They
   are not tested for IDOR on that path. Two accounts with *different* roles are
   tested for IDOR only where such a rule applies, because an administrator
   reading a user's record is usually legitimate.
 
-The first matching rule wins, for each of the two settings. Paths match like
+The first matching rule wins, separately for `roles` (with its
+`restricted_text`) and `all_objects`. Paths match like
 `denied_paths`, and a rule never widens the scope. The pages tested are the ones
 a rule names exactly, the `GET` operations of an imported API specification, and
 the target URL. **They are requested with the allowed account's session too**, so

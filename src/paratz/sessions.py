@@ -38,7 +38,7 @@ import json
 import os
 import urllib.parse
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from .audit import AuditLog
 from .http import HttpClient, HttpResponse, TransportError
@@ -166,11 +166,11 @@ class SessionManager:
             if account.login is None:
                 usable.append(account)
                 continue
-            live = Account(
-                name=account.name,
+            # A copy, so every other field (the role included) is kept.
+            live = replace(
+                account,
                 headers=dict(account.headers),
                 owned_object_ids=list(account.owned_object_ids),
-                login=account.login,
             )
             state = SessionState(
                 account=live, login=account.login, base_headers=dict(account.headers)

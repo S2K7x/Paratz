@@ -13,6 +13,11 @@ Sessions (``X-Session``): ``admin-sid``, ``support-sid``, ``user-sid`` and
 - ``/admin/once``     : a user gets the page the first time only.
 - ``/admin/gone``     : 404 for everybody.
 - ``/admin/ui/...``   : one single-page-app shell for any logged-in user.
+- ``/admin/export``   : VULNERABLE (CWE-306). No login needed at all.
+- ``/admin/payroll``  : SAFE. Anyone but an administrator gets a login form, with
+  HTTP 200 at the same address.
+- ``/admin/news``     : open to all, with a greeting that differs per reader.
+- ``/shell/...``      : one shell for everybody, logged in or not.
 
 ``/news/<id>`` is meant for every logged-in user, whoever wrote it;
 ``/records/<id>`` is VULNERABLE (CWE-639): no ownership check.
@@ -21,6 +26,7 @@ Sessions (``X-Session``): ``admin-sid``, ``support-sid``, ``user-sid`` and
 from __future__ import annotations
 
 ROLES = {"admin-sid": "admin", "support-sid": "support", "user-sid": "user", "user2-sid": "user"}
+LOGIN_FORM = "<form><input name=u><input type='password' name=p></form>"
 
 
 def make_app(seen: list[tuple[str, str, str]] | None = None):
@@ -35,6 +41,14 @@ def make_app(seen: list[tuple[str, str, str]] | None = None):
             return 200, "Maintenance on Sunday"
         if path == "/":
             return 200, "<html><body>Welcome</body></html>"
+        if path == "/admin/export":
+            return 200, '{"export": ["alice;1200", "bob;900"]}'
+        if path == "/admin/payroll":
+            return 200, "Payroll: 100" if role == "admin" else LOGIN_FORM
+        if path == "/admin/news":
+            return 200, f"Hello {role}. Internal news"
+        if path.startswith("/shell/"):
+            return 200, "<html><body>Back office</body></html>"
         if role is None:
             return 401, "Login required"
         if path == "/admin/users":

@@ -38,6 +38,15 @@ Phase 6 **v0.5 — API engine**, in progress.
   are not tested for IDOR there, so content shared between logged-in users is no
   longer reported once declared.
 
+- **`anonymous` as a tested role (v0.5 slice)**. An access rule can name a
+  `restricted_text`, a text only the restricted page contains. Paratz then also
+  requests the page without credentials, and a new `AnonymousAccessValidator`
+  proves a missing login check (CWE-306) when that request gets exactly the
+  allowed account's reply, reproducibly, with the text and without a password
+  field, while a missing page lacks the text. It is a row in the reviewed plan
+  and in the report's matrix. Rules without a text are listed as not tested
+  without logging in.
+
 ### Changed
 - IDOR between two accounts with *different* declared roles is tested only where
   an `all_objects` rule applies; the report counts what was left out. Accounts
@@ -48,6 +57,9 @@ Phase 6 **v0.5 — API engine**, in progress.
   request body (was 16 KiB), since an imported API can add hundreds of rows.
 
 ### Fixed
+- **Scripted logins lost the account's `role`**. Such an account was left out of
+  the authorization matrix, and an administrator's legitimate read of a user's
+  record could be reported as an IDOR.
 - **IDOR false positive on public content**. The validator took "each id returns
   different content" as proof that an object is private, so a public catalogue
   (`/product/1`, `/product/2`) was reported as an IDOR. It now also sends the
