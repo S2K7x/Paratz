@@ -75,14 +75,14 @@ def _account_list(data: dict) -> list:
     return accounts
 
 
-def _string_list(section: dict, key: str) -> list[str]:
-    """A scope list must be a JSON array of strings (a bare string is an error,
+def _string_list(section: dict, key: str, where: str = "scope.") -> list[str]:
+    """A list setting must be a JSON array of strings (a bare string is an error,
     not a list of single characters)."""
     value = section.get(key)
     if value is None:
         return []
     if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
-        raise ValueError(f"'scope.{key}' must be a list of strings, got {value!r}")
+        raise ValueError(f"'{where}{key}' must be a list of strings, got {value!r}")
     return list(value)
 
 
@@ -246,6 +246,9 @@ class RulesOfEngagement:
     # majority). 1 (default) = single detection, no consensus overhead.
     consensus_runs: int = 1
     accounts: list[Account] = field(default_factory=list)
+    # Local OpenAPI/Swagger files describing the target's API (see openapi.py).
+    # They only add inputs to test; the scope above still decides every URL.
+    api_specs: list[str] = field(default_factory=list)
     notes: str = ""
 
     @classmethod
@@ -294,6 +297,7 @@ class RulesOfEngagement:
             max_requests_per_second=_rate_limit(data),
             consensus_runs=_consensus_runs(data),
             accounts=accounts,
+            api_specs=_string_list(data, "api_specs", where=""),
             notes=str(data.get("notes", "")),
         )
         roe._refuse_placeholders()
@@ -324,7 +328,10 @@ class RulesOfEngagement:
     @classmethod
     def load(cls, path: str | Path) -> RulesOfEngagement:
         text = Path(path).read_text(encoding="utf-8")
-        return cls.from_dict(json.loads(text))
+        roe = cls.from_dict(json.loads(text))
+        # Relative specification paths are relative to the RoE file.
+        roe.api_specs = [str(Path(path).parent / spec) for spec in roe.api_specs]
+        return roe
 
 
 TEMPLATE = {

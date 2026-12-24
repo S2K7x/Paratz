@@ -42,7 +42,7 @@ from .runs import _audit_events, runs_in_directory
 IMPACT_ORDER = [ImpactLevel.OFF, ImpactLevel.MODERATE, ImpactLevel.DEEP]
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 MAX_TARGET_LEN = 2048
-MAX_PLAN_IDS = 500
+MAX_PLAN_IDS = 5000  # an imported API specification can add hundreds of rows
 RECENT_EVENTS = 6
 # Plan-time discovery crawls are audited here, in the runs directory (a file,
 # not a run folder, so the dashboard does not list it as a scan).
@@ -171,6 +171,7 @@ def plan_for(
             "pages": len(discovery.pages),
             "forms": len(discovery.forms),
             "rendered_pages": len(discovery.rendered_pages),
+            "spec_points": len(discovery.declared),
         }
         if discovery is not None
         else None,

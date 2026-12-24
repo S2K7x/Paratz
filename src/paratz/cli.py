@@ -5,7 +5,7 @@
     paratz doctor [--json]
     paratz version
     paratz init-roe [--out paratz.roe.json]
-    paratz scan --target URL --roe paratz.roe.json [--out-dir OUT]
+    paratz scan --target URL --roe paratz.roe.json [--openapi FILE] [--out-dir OUT]
     paratz serve [--runs-dir DIR] [--port 8787]   (local read-only web UI)
 
 The scan exit code is non-zero when a proven finding at or above the severity
@@ -13,7 +13,7 @@ gate exists (so it can fail a CI job); it is also non-zero when the target is
 refused for being out of scope.
 
 Exit codes: 0 ok, 1 severity gate reached, 2 invalid/missing rules of
-engagement, 3 target refused (out of scope), 4 scan incomplete (some injection
+engagement or API specification, 3 target refused (out of scope), 4 scan incomplete (some injection
 points could not be tested, e.g. the target was unreachable).
 """
 
@@ -30,6 +30,7 @@ from .browser import build_browser
 from .findings import Severity, max_severity
 from .llm import build_provider
 from .llm import write_template as write_models_template
+from .openapi import SpecError, load_spec
 from .roe import RulesOfEngagement, write_template
 from .scanning import run_scan
 
@@ -401,6 +402,16 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         print(f"could not read rules of engagement {args.roe}: {exc}", file=sys.stderr)
         return 2
 
+    # Check the API specifications before any traffic: a typo in a file name
+    # should not cost a scan.
+    roe.api_specs += [s for s in args.openapi if s not in roe.api_specs]
+    try:
+        for spec in roe.api_specs:
+            load_spec(spec)
+    except SpecError as exc:
+        print(f"invalid API specification: {exc}", file=sys.stderr)
+        return 2
+
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -439,6 +450,11 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         print(
             f"  pages rendered: {result.rendered_pages}  "
             f"XHR/fetch calls captured: {result.captured_requests}"
+        )
+    if result.spec_operations:
+        print(
+            f"  API operations read: {result.spec_operations}  "
+            f"inputs imported: {result.spec_points}  not tested: {len(result.spec_skipped)}"
         )
     print(f"  injection points tested: {result.injection_points_tested}")
     if result.accounts_logged_in:
@@ -566,6 +582,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--models",
         default=None,
         help="model-routing config file (omit to use PARATZ_* env or offline stub)",
+    )
+    p_scan.add_argument(
+        "--openapi",
+        action="append",
+        default=[],
+        metavar="FILE",
+        help="local OpenAPI 3.x / Swagger 2.0 file whose inputs to test (repeatable)",
     )
     p_scan.add_argument("--out-dir", default="paratz-out", help="output directory")
     p_scan.add_argument(

@@ -86,6 +86,23 @@ class TestIdorValidator(unittest.TestCase):
         )
         self.assertFalse(r.confirmed)
 
+    def test_rejects_a_public_catalogue(self):
+        # Every id has different content, yet anyone may read it: the anonymous
+        # control must keep this from being reported as an IDOR.
+        def catalogue(method, path, query, headers=None, body=None):
+            return 200, f"<html><body>Product {query.get('id')}</body></html>"
+
+        r = self.v.validate(
+            InProcessHttpClient(catalogue),
+            "http://localhost/product",
+            "id",
+            attacker_headers=ALICE,
+            attacker_value="1",
+            victim_headers=BOB,
+            victim_value="2",
+        )
+        self.assertFalse(r.confirmed)
+
     def test_same_object_is_not_a_probe(self):
         r = self.v.validate(
             self.http,

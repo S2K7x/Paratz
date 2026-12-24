@@ -52,6 +52,10 @@ Rationale and sources are in `research/03-architecture-and-techniques.md` and
 - **HTTP client** (`http.py`): the tool workers use to reach a target. The live
   client tags its traffic and honours the RoE rate limit; an in-process client
   lets the suite drive a worker against a fixture with no sockets.
+- **API specification import** (`openapi.py`, v0.5): turns a local OpenAPI /
+  Swagger file into `DeclaredPoint`s on the `CrawlResult`, so declared inputs
+  follow the same path as crawled ones (plan, coordinator, validators). It sends
+  nothing, and the spec cannot choose the host.
 - **Validators** (`validators/`): deterministic, non-LLM experiments that
   confirm a candidate is really exploitable — the core trust mechanism.
   `SqliValidator` uses a reproducible boolean-based differential oracle.

@@ -8,8 +8,9 @@ answers, and never trusts an error string or an LLM opinion.
     victim_self   : victim  fetches param = victim_value   -> the victim's data
     attacker_self : attacker fetches param = attacker_value -> the attacker's data
     attacker_cross: attacker fetches param = victim_value   -> under test
+    anonymous     : nobody   fetches param = victim_value   -> public control
 
-The vulnerability is confirmed only when BOTH hold, reproducibly:
+The vulnerability is confirmed only when ALL hold, reproducibly:
 
 1. ``attacker_cross`` is byte-for-byte the victim's private representation
    (``attacker_cross == victim_self``, status 200): the attacker, by changing
@@ -18,10 +19,16 @@ The vulnerability is confirmed only when BOTH hold, reproducibly:
    (``victim_self != attacker_self``): different accounts legitimately see
    different content. This guard is what keeps a public page or a static
    response from ever being flagged.
+3. The object is not public: the same request with no credentials does not
+   return it (``anonymous != victim_self``). A catalogue (``/product/1``,
+   ``/product/2``) also answers differently per id, so condition 2 alone would
+   flag it, but nobody's access control was crossed. An object that anyone can
+   read without logging in is therefore not reported as an IDOR, even if it
+   should have been private: that would need a judgement, not a proof.
 
 A correctly authorized endpoint fails condition 1 (it returns 403, the
 attacker's own record, or nothing for a foreign id), so the oracle stays
-negative. A public page fails condition 2. The experiment is repeated once to
+negative. A public page fails condition 2 or 3. The experiment is repeated once to
 require the behaviour to be reproducible before it is believed.
 """
 
@@ -92,6 +99,11 @@ class IdorValidator:
         if not (got_victim_data and is_per_owner):
             return negative
 
+        # Control: content anyone can read without logging in is not the victim's.
+        anonymous = spec.send(http, victim_value)
+        if _same(anonymous, victim_self):
+            return negative
+
         # Reproduce once: a real authorization flaw behaves the same way again.
         attacker_cross_again = spec.send(http, victim_value, attacker_headers)
         if not _same(attacker_cross_again, victim_self):
@@ -122,6 +134,14 @@ class IdorValidator:
                 request=f"{spec.describe(victim_value)} as attacker",
                 response=f"HTTP {attacker_cross.status}, {len(attacker_cross.body)} bytes",
             ),
+            Evidence(
+                description=(
+                    f"Anonymous request for the victim's object ({param}={victim_value!r}) -> "
+                    "not the victim's record (proves the object is not public)"
+                ),
+                request=f"{spec.describe(victim_value)} without credentials",
+                response=f"HTTP {anonymous.status}, {len(anonymous.body)} bytes",
+            ),
             Evidence(description="Reproduced: the cross-account read held on a second run."),
         ]
         return ValidationResult(
@@ -132,8 +152,8 @@ class IdorValidator:
                 f"from {attacker_value!r} to {victim_value!r} let the attacker account read "
                 "the victim account's private record (byte-for-byte identical to the "
                 "victim's own authorized response), reproducibly. The attacker's own object "
-                "returns different content, so the data is genuinely per-owner rather than "
-                "public."
+                "returns different content and a request without credentials does not return "
+                "the record, so the data is genuinely per-owner rather than public."
             ),
             evidence=evidence,
         )

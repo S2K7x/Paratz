@@ -49,6 +49,7 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
+from typing import Any
 from urllib.parse import parse_qsl, urldefrag, urlencode, urljoin, urlsplit
 
 from .audit import AuditLog
@@ -112,6 +113,23 @@ class DiscoveredForm:
 
 
 @dataclass
+class DeclaredPoint:
+    """One input an API specification declares (see :mod:`paratz.openapi`).
+
+    Already concrete: ``url`` is absolute and in scope, ``value`` is the sample
+    baseline, and ``siblings`` are the other body fields the operation needs,
+    kept in their declared JSON types for a JSON body.
+    """
+
+    location: str  # "query" | "path" | "form" | "json"
+    url: str
+    param: str
+    value: str
+    siblings: dict[str, Any] = field(default_factory=dict)
+    segment_index: int = 0  # for ``location="path"``
+
+
+@dataclass
 class CrawlResult:
     pages: list[str] = field(default_factory=list)  # URLs actually fetched (2xx-or-not)
     links: list[str] = field(default_factory=list)  # distinct in-scope links found
@@ -124,6 +142,12 @@ class CrawlResult:
     rendered_pages: list[str] = field(default_factory=list)
     captured_requests: int = 0
     held_back_requests: int = 0
+    # Inputs declared by an imported API specification (v0.5). They join the
+    # crawled ones in the ``*_input_points`` methods below, after them, so a
+    # real value the crawl saw wins over a sample for the same input.
+    declared: list[DeclaredPoint] = field(default_factory=list)
+    spec_operations: int = 0
+    spec_skipped: list[str] = field(default_factory=list)  # "GET /x: reason"
 
     def input_points(self) -> list[tuple[str, str, str]]:
         """``(url, param, baseline_value)`` triples this crawl turned up.
@@ -164,6 +188,10 @@ class CrawlResult:
                 base.update({n: v for n, v in form.fields.items() if n != name})
                 url = parts._replace(query=urlencode(base), fragment="").geturl()
                 add(url, name, form.fields.get(name, ""))
+
+        for d in self.declared:
+            if d.location == "query":
+                add(d.url, d.param, d.value)
 
         return points
 
@@ -206,6 +234,11 @@ class CrawlResult:
                 seen.add(key)
                 siblings = {n: v for n, v in form.fields.items() if n != name}
                 points.append((form.action, name, form.fields.get(name, ""), siblings))
+        for d in self.declared:
+            if d.location != ("json" if json else "form") or (d.url, d.param) in seen:
+                continue
+            seen.add((d.url, d.param))
+            points.append((d.url, d.param, d.value, dict(d.siblings)))
         return points
 
     def path_input_points(self) -> list[tuple[str, str, str, int]]:
@@ -223,19 +256,24 @@ class CrawlResult:
         """
         seen: set[tuple[str, str, str, int]] = set()
         points: list[tuple[str, str, str, int]] = []
-        for url in [*self.pages, *self.links]:
+
+        def add(url: str, value: str, i: int) -> None:
             parts = urlsplit(url)
-            segments = parts.path.split("/")
-            for i, seg in enumerate(segments):
-                if not _looks_like_id(seg):
-                    continue
-                shape = segments.copy()
-                shape[i] = "{}"
-                key = (parts.scheme.lower(), parts.netloc.lower(), "/".join(shape), i)
-                if key in seen:
-                    continue
+            shape = parts.path.split("/")
+            shape[i] = "{}"
+            key = (parts.scheme.lower(), parts.netloc.lower(), "/".join(shape), i)
+            if key not in seen:
                 seen.add(key)
-                points.append((url, f"path[{i}]", seg, i))
+                points.append((url, f"path[{i}]", value, i))
+
+        for url in [*self.pages, *self.links]:
+            for i, seg in enumerate(urlsplit(url).path.split("/")):
+                if _looks_like_id(seg):
+                    add(url, seg, i)
+        # A specification names its path parameters, so no guess is needed.
+        for d in self.declared:
+            if d.location == "path":
+                add(d.url, d.value, d.segment_index)
         return points
 
 

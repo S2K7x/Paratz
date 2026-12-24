@@ -65,7 +65,8 @@ SECURITY_HEADERS = {
 }
 
 OLLAMA_CACHE_SECONDS = 30.0
-MAX_BODY_BYTES = 16 * 1024
+# A launch carries every approved test id; an imported API can list thousands.
+MAX_BODY_BYTES = 1024 * 1024
 TOKEN_HEADER = "X-Paratz-Token"
 # The only write actions: launch a scan, and stop the running one. Both carry
 # the same guards (local client, token, Origin, JSON).

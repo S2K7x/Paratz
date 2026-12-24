@@ -39,6 +39,7 @@ from .coordinator import (
 )
 from .discovery import Crawler, CrawlResult
 from .http import HttpClient
+from .openapi import SpecError, import_spec
 from .roe import RulesOfEngagement
 
 __all__ = [
@@ -52,8 +53,8 @@ __all__ = [
 ]
 
 _WHERE = {
-    "query": "a query parameter of a discovered link or GET form",
-    "form": "a field of a discovered POST form (sent in the request body)",
+    "query": "a query parameter of a discovered link, GET form or API operation",
+    "form": "a field of a discovered POST form or API operation (request body)",
     "json": "a field of a discovered JSON request body",
     "path": "an identifier-shaped segment of a discovered URL path",
 }
@@ -114,9 +115,20 @@ def discover_for_plan(
         authorized_by=roe.authorized_by,
         impact_level=roe.impact_level.value,
     )
+    # Inputs declared by the RoE's API specifications, first: importing sends
+    # nothing, so an unusable file is reported before any traffic.
+    declared = CrawlResult()
+    for spec in roe.api_specs:
+        try:
+            import_spec(declared, spec, target, roe.scope.is_authorized, audit)
+        except SpecError as exc:
+            raise DiscoveryRefused(str(exc)) from exc
     crawl = Crawler(
         http=http, authorize=roe.scope.is_authorized, audit=audit, browser=browser
     ).crawl([target])
+    crawl.declared = declared.declared
+    crawl.spec_operations = declared.spec_operations
+    crawl.spec_skipped = declared.spec_skipped
     audit.record(
         "plan_discovery_end",
         target=target,

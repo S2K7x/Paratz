@@ -746,7 +746,7 @@ function renderPlan(p) {
   if (draft.name) parts.push(`→ ${draft.name}`);
   $("plan-target").textContent = parts.join(" · ");
   const source = p.discovered
-    ? `from the target URL, your RoE and discovery (${p.discovery.pages} page${p.discovery.pages === 1 ? "" : "s"}, ${p.discovery.forms} form${p.discovery.forms === 1 ? "" : "s"})`
+    ? `from the target URL, your RoE and discovery (${p.discovery.pages} page${p.discovery.pages === 1 ? "" : "s"}, ${p.discovery.forms} form${p.discovery.forms === 1 ? "" : "s"}${p.discovery.spec_points ? `, ${p.discovery.spec_points} from the API specification` : ""})`
     : "from the target URL + your RoE";
   $("plan-tag").textContent = `${p.items.length} item${p.items.length === 1 ? "" : "s"} · ${source}`;
   const disc = $("plan-discover");

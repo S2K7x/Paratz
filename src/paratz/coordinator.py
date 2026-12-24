@@ -37,6 +37,7 @@ from .http import HttpClient, TransportError, UrllibHttpClient
 from .knowledge import IDOR_METHODOLOGY
 from .llm.base import LLMProvider, Message, Role
 from .llm.stub import StubProvider
+from .openapi import SpecError, import_spec
 from .roe import Account, RulesOfEngagement
 from .sandbox.base import Sandbox
 from .sandbox.noop import NoopSandbox
@@ -83,6 +84,11 @@ class RunResult:
     # scripts made (non-GET calls are recorded, never sent while crawling).
     rendered_pages: int = 0
     captured_requests: int = 0
+    # API specifications (v0.5): operations read, inputs they declared, and
+    # what was left out ("DELETE /x: reason"), so partial coverage is visible.
+    spec_operations: int = 0
+    spec_points: int = 0
+    spec_skipped: list[str] = field(default_factory=list)
     # Sessions (v0.4): accounts Paratz logged in itself (scripted login) and
     # how many times an expired session was refreshed by logging in again.
     accounts_logged_in: int = 0
@@ -680,6 +686,15 @@ class Coordinator:
                 # become inputs. The no-op probe renders nothing, so skip it.
                 browser=None if isinstance(self.browser, NoopBrowserProbe) else self.browser,
             ).crawl([target, *mapped["endpoints"]])
+            # v0.5 API engine — inputs declared by the API's specification join
+            # the crawled ones. Under a reviewed plan they are already part of
+            # the reviewed crawl.
+            for spec in self.roe.api_specs:
+                try:
+                    import_spec(crawl, spec, target, ctx.authorize, self.audit)
+                except SpecError as exc:
+                    self.audit.record("openapi_error", file=Path(spec).name, error=str(exc))
+                    errors.append(str(exc))
             found = discovered_inputs(crawl, all_points)
         elif reviewed is not None:
             crawl = self.discovery
@@ -706,6 +721,8 @@ class Coordinator:
                 body_points=len(body_points),
                 json_points=len(json_points),
                 path_points=len(path_points),
+                spec_operations=crawl.spec_operations,
+                spec_points=len(crawl.declared),
                 reviewed=reviewed is not None,
             )
 
@@ -979,6 +996,9 @@ class Coordinator:
             discovered_forms=discovered_forms,
             rendered_pages=rendered_pages,
             captured_requests=captured_requests,
+            spec_operations=crawl.spec_operations if crawl is not None else 0,
+            spec_points=len(crawl.declared) if crawl is not None else 0,
+            spec_skipped=list(crawl.spec_skipped) if crawl is not None else [],
             accounts_logged_in=logged_in,
             session_refreshes=refreshes,
             errors=errors,

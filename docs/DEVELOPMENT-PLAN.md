@@ -81,7 +81,7 @@ Small increments, each runnable. Order:
 | **v0.2** [done] | Real coordinator + ephemeral workers; SQLi end to end with a deterministic boolean-differential validator; HTTP client (tagged, rate-limited); report. Tested offline against an in-process vulnerable fixture | XBOW (idea), Shannon |
 | **v0.3** [done] | IDOR (A/B accounts) + XSS (headless browser); consensus; dedup | RunSybil, BugBunny, XBOW |
 | **v0.4** [done] | **Discovery & sessions**: crawler (links, forms — **done**; JS routes, captured XHR/fetch calls via the headless browser — **done**); request bodies (form — **done** for SQLi, IDOR and XSS; JSON — **done** for SQLi and IDOR; JSON is not an XSS surface) and path segments (**done** for SQLi, IDOR and XSS) become test inputs for SQLi/XSS/IDOR; scripted login per account (form or JSON, cookie or bearer token) with session refresh — **done**; the threat-model plan covers the new inputs (opt-in read-only discovery crawl at plan time; logins are plan rows) — **done** | Strix, Shannon, RunSybil |
-| v0.5 | **API engine**: OpenAPI/Swagger import; authorization matrix of N roles (anonymous, user, admin, custom) × endpoints, proven by a differential validator — horizontal BOLA/IDOR and vertical privilege escalation; mass assignment; then GraphQL (introspection, per-field/per-object authorization) | Escape, RunSybil, XBOW |
+| v0.5 | **API engine**: OpenAPI/Swagger import — **done**; authorization matrix of N roles (anonymous, user, admin, custom) × endpoints, proven by a differential validator — horizontal BOLA/IDOR and vertical privilege escalation; mass assignment; then GraphQL (introspection, per-field/per-object authorization) | Escape, RunSybil, XBOW |
 | v0.6 | GitHub Action, severity gate; fix re-test by replaying the PoC (regression: a fixed finding is re-checked on every later scan) | Shannon, Strix, Cantina |
 | v0.7 | White-box: source analysis + reconciliation with live (e.g. a mapped `/api/users/{id}` is traced to its controller, a missing authorization check becomes a test the validator proves) | Shannon, Aikido |
 | v0.8 | Advanced auth (TOTP/OTP/SSO), memory across runs (endpoints, stack, roles, what was tested) | RunSybil, PentAGI |
@@ -266,6 +266,27 @@ offline. **Blocked:** re-scoring on the Phase 2 baseline (Juice Shop, crAPI)
 needs Docker and network access to a lab target, which the automated build
 environment does not have. It stays open under Phase 2, step 1.
 
+**v0.5 in progress.** API engine.
+First slice shipped: **OpenAPI/Swagger import** (`openapi.py`). A local OpenAPI
+3.x or Swagger 2.0 file (`--openapi FILE`, or `api_specs` in the RoE) adds the
+inputs an API declares (query, path, form and JSON) to the crawl result, so the
+unchanged SQLi/IDOR/XSS stages and the reviewed plan use them like crawled ones.
+Importing sends nothing, the spec never chooses the host, every URL passes the
+scope check, and `PUT`/`PATCH`/`DELETE` are listed as skipped, never sent. What
+was not tested is listed in the report. The same change adds an **anonymous
+control** to the IDOR validator: a public catalogue (`/product/{id}`) was
+reported as an IDOR because its content differs per id, and importing a spec
+would have made that common.
+
+Known limits, for the next slices: (a) discovered and imported **query**
+parameters are not IDOR probes yet (path, form and JSON ones are); (b) the
+tested value is always sent as a string, so an API that insists on a JSON
+integer rejects it (a miss, never a false finding); (c) SQLi and XSS requests
+carry no session, so endpoints behind a login are only reached by IDOR; (d)
+content every *logged-in* user may read, but anonymous users may not, still
+looks like an IDOR to the two-account oracle. The authorization matrix has to
+settle (d).
+
 ## Phase 7 — Tests & benchmark bench (continuous from v0.2)
 Unit/integration tests; engine bench (vulnerable lab + 104 XBOW challenges, then
 BountyBench/CyberGym). Always compare to a same-model generic-coding-agent
@@ -311,12 +332,11 @@ Announce end of support, final release, archive the repo, point to alternatives.
 1. **Phase 2, step 1**: baseline — scan Juice Shop and crAPI with Paratz v0.3
    and v0.4, write `research/09-baseline.md` with the Phase 7 metrics. Needs
    Docker and a lab network, so it cannot run in the automated daily build.
-2. **Phase 6, v0.5**: API engine. v0.4 (discovery & sessions) shipped as
-   0.4.0. Next, first slice: **OpenAPI/Swagger import**. A local spec file's
-   paths, parameters and JSON request bodies become the same `InjectionPoint`
-   / `RequestSpec` inputs the crawler produces (query, path, json), so they
-   feed SQLi/IDOR/XSS and appear in the reviewed plan. Then the N-role
-   authorization matrix.
+2. **Phase 6, v0.5**: API engine. OpenAPI/Swagger import is done. Next, second
+   slice: the **N-role authorization matrix** (anonymous, user, admin, custom ×
+   endpoints). Start with roles on the RoE accounts and vertical privilege
+   escalation on read-only (`GET`) operations, proven by a differential
+   validator, and cover limits (a) and (d) listed under v0.5.
 
 Phase 2, step 2 (Strix, Shannon, PentAGI side by side) follows, then confirm
 D4–D7.

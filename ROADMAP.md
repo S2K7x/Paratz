@@ -20,7 +20,7 @@ Positioning: open-source, local-first, evidence-driven — best at proving
   per-task model routing; local UI with plan approval, live run and stop.
 - v0.4: discovery & sessions — crawler (forms, JS routes, XHR/fetch), request
   bodies (form + JSON) as test inputs, scripted login per account.
-- v0.5: API engine — OpenAPI import, N-role authorization matrix (BOLA +
+- v0.5: API engine — OpenAPI import (done), N-role authorization matrix (BOLA +
   privilege escalation), mass assignment, then GraphQL.
 - v0.6: SARIF/GitHub Action/severity gate; fix re-test by replaying the PoC.
 - v0.7: white-box (source + live reconciliation, Shannon-style).

@@ -47,6 +47,16 @@ def to_markdown(result: RunResult) -> str:
             f"- Pages rendered in the browser: {result.rendered_pages} "
             f"(XHR/fetch calls captured: {result.captured_requests})"
         ),
+        *(
+            [
+                (
+                    f"- API specification: {result.spec_operations} operations read, "
+                    f"{result.spec_points} inputs imported"
+                )
+            ]
+            if result.spec_operations
+            else []
+        ),
         "",
         "### Candidate seed paths (in scope)",
         "",
@@ -138,6 +148,18 @@ def to_markdown(result: RunResult) -> str:
                 "attack was sent. The absence of findings proves nothing; scan again "
                 "with impact level `moderate` (if authorized) to test them."
             ),
+            "",
+        ]
+    if result.spec_skipped:
+        lines += [
+            "## API operations and inputs not tested",
+            "",
+            (
+                "The API specification declares these, but Paratz did not test them, so "
+                "the absence of a finding there proves nothing:"
+            ),
+            "",
+            *[f"- `{s}`" for s in result.spec_skipped],
             "",
         ]
     if result.not_selected:

@@ -72,6 +72,26 @@ Launching is only possible from this machine: the UI must listen on 127.0.0.1
 (the default), and each launch carries a per-server token. Start the UI with
 `paratz serve --read-only` to turn launching off entirely.
 
+### Testing an API from its specification
+
+An API often has no pages to crawl. Give Paratz its OpenAPI 3.x or Swagger 2.0
+file and the declared parameters and body fields are tested too:
+
+```bash
+PYTHONPATH=src python -m paratz scan --target https://staging.example.com/ \
+  --roe paratz.roe.json --openapi openapi.json
+```
+
+For the web UI, name the file in `paratz.roe.json` instead (`"api_specs":
+["openapi.json"]`, relative to that file); **Discover inputs** then lists its
+inputs too. JSON works out of the box; YAML needs `pip install 'paratz[yaml]'`.
+
+The specification never decides where requests go: the host in its `servers` is
+ignored, URLs are built on your `--target`, and each one must be in scope. Only
+`GET` operations and `POST` bodies are tested. **A `POST` can create data**, so
+list operations you do not want called under `denied_paths`. The report lists
+every operation and input that was not tested.
+
 ### Test accounts that log themselves in
 
 Authorization tests (IDOR) need two or more accounts in `paratz.roe.json`. An
@@ -171,7 +191,7 @@ market, legal, and the merge matrix). Start with
 ## Code layout
 
 ```
-src/paratz/        core package (coordinator, scope, roe, findings, sarif, audit, http)
+src/paratz/        core package (coordinator, scope, roe, findings, sarif, audit, http, openapi)
   llm/             model-agnostic provider interface: per-task routing (head vs
                    workers), LiteLLM backend, offline stub, config/env builder
   sandbox/         isolated tool execution (+ safe no-op)

@@ -6,6 +6,36 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+Phase 6 **v0.5 — API engine**, in progress.
+
+### Added
+- **OpenAPI / Swagger import (v0.5 slice)**. `paratz scan --openapi FILE`
+  (repeatable), or `api_specs` in the rules of engagement (paths relative to
+  that file, also used by the web UI's **Discover inputs**), reads a local
+  OpenAPI 3.x or Swagger 2.0 file (JSON; YAML with `paratz[yaml]`). Its query
+  and path parameters and its form and JSON body fields become inputs for the
+  existing SQLi, IDOR and XSS stages and rows in the reviewed plan. Local
+  `$ref`, `allOf` / `oneOf` / `anyOf`, examples, defaults and enums are used to
+  build a valid baseline request, with sibling JSON fields in their declared
+  types. Importing sends no traffic; remote `$ref`s are not fetched; the host a
+  spec names is ignored (URLs are built on the target's origin and pass the
+  scope check); `PUT`, `PATCH` and `DELETE` operations are never sent. The
+  report lists every operation and input left untested. A file that cannot be
+  used stops the CLI with exit code 2 before any traffic. New
+  `openapi_import` / `openapi_error` audit records (counts, no example values).
+
+### Changed
+- The web UI accepts up to 5,000 approved tests per launch (was 500) and a 1 MiB
+  request body (was 16 KiB), since an imported API can add hundreds of rows.
+
+### Fixed
+- **IDOR false positive on public content**. The validator took "each id returns
+  different content" as proof that an object is private, so a public catalogue
+  (`/product/1`, `/product/2`) was reported as an IDOR. It now also sends the
+  request without credentials and reports nothing if that returns the same
+  object. An object anyone can read without logging in is therefore no longer
+  reported as an IDOR.
+
 ## [0.4.0] - 2026-12-19
 
 Phase 6 **v0.4 — discovery & sessions** is complete: an HTML crawler (links +

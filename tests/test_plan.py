@@ -17,7 +17,7 @@ from paratz.http import InProcessHttpClient
 from paratz.plan import build_plan, selectable_ids, test_id
 from paratz.roe import TEMPLATE as ROE_TEMPLATE
 from paratz.roe import RulesOfEngagement
-from paratz.web.launch import LaunchError, ScanManager, plan_for
+from paratz.web.launch import MAX_PLAN_IDS, LaunchError, ScanManager, plan_for
 from paratz.web.live import live_summary
 from paratz.web.runs import _audit_events
 from paratz.web.server import make_server
@@ -143,7 +143,7 @@ class TestLaunchWithPlan(_Project):
 
     def test_plan_is_validated(self):
         m = self.manager()
-        for bad in (["nope"], ["xss:id"], "sqli:id", [1], ["sqli:id"] * 501):
+        for bad in (["nope"], ["xss:id"], "sqli:id", [1], ["sqli:id"] * (MAX_PLAN_IDS + 1)):
             with self.assertRaises(LaunchError) as ctx:
                 self.start(m, bad, browser=False)
             self.assertEqual(ctx.exception.status, 400, bad)
