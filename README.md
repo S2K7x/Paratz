@@ -92,6 +92,45 @@ ignored, URLs are built on your `--target`, and each one must be in scope. Only
 list operations you do not want called under `denied_paths`. The report lists
 every operation and input that was not tested.
 
+### Roles: can a user reach the admin pages?
+
+Paratz can check whether a role reads pages meant for others. Only you know who
+is *meant* to read what, so declare it in `paratz.roe.json`: a `role` on each
+account, and `access_rules`:
+
+```json
+{
+  "accounts": [
+    {"name": "root", "role": "admin", "headers": {"Cookie": "session=..."}},
+    {"name": "alice", "role": "user", "headers": {"Cookie": "session=..."}, "owned_object_ids": ["1"]}
+  ],
+  "access_rules": [
+    {"path": "/admin/*", "roles": ["admin"]},
+    {"path": "/news/*", "all_objects": ["user", "admin"]}
+  ]
+}
+```
+
+- `roles`: the only roles meant to read the path. Every other role you declared
+  requests each page there, and an escalation is reported only if it gets
+  exactly what the allowed account gets, twice, while an anonymous request and a
+  request for a page that does not exist do not.
+- `all_objects`: roles meant to read every object there, whoever owns it. They
+  are not tested for IDOR on that path. Two accounts with *different* roles are
+  tested for IDOR only where such a rule applies, because an administrator
+  reading a user's record is usually legitimate.
+
+The first matching rule wins, for each of the two settings. Paths match like
+`denied_paths`, and a rule never widens the scope. The pages tested are the ones
+a rule names exactly, the `GET` operations of an imported API specification, and
+the target URL. **They are requested with the allowed account's session too**, so
+put any `GET` that changes something under `denied_paths`. Links found by the
+crawler are not requested with that session.
+
+The report shows one row per page and role: *escalation proven*, *denied*, *not
+concluded* (with the reason) or *not tested*. A page that differs for each
+reader, for example one that greets them by name, ends up as *not concluded*.
+
 ### Test accounts that log themselves in
 
 Authorization tests (IDOR) need two or more accounts in `paratz.roe.json`. An
@@ -195,8 +234,8 @@ src/paratz/        core package (coordinator, scope, roe, findings, sarif, audit
   llm/             model-agnostic provider interface: per-task routing (head vs
                    workers), LiteLLM backend, offline stub, config/env builder
   sandbox/         isolated tool execution (+ safe no-op)
-  agents/          worker agents (mapper, sqli, idor, xss)
-  validators/      deterministic prove-before-report checks (sqli, idor, xss)
+  agents/          worker agents (mapper, sqli, idor, access, xss)
+  validators/      deterministic prove-before-report checks (sqli, idor, access, xss)
   browser/         headless-browser probes: XSS proof + JS-aware crawl (playwright + offline stand-in)
   knowledge/       cited methodology briefs that ground the model (sqli, idor, xss)
 tests/             standard-library unit tests (+ in-process vulnerable fixture)

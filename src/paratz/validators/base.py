@@ -21,6 +21,9 @@ class ValidationResult:
     technique: str = ""
     detail: str = ""
     evidence: list[Evidence] = field(default_factory=list)
+    # Set when the experiment could not decide either way (as opposed to the
+    # target refusing the attack): why. Never a finding.
+    inconclusive: str = ""
 
 
 class Validator(abc.ABC):

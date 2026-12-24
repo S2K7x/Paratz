@@ -56,6 +56,11 @@ Rationale and sources are in `research/03-architecture-and-techniques.md` and
   Swagger file into `DeclaredPoint`s on the `CrawlResult`, so declared inputs
   follow the same path as crawled ones (plan, coordinator, validators). It sends
   nothing, and the spec cannot choose the host.
+- **Authorization matrix** (`access.py`, v0.5): turns account roles and the RoE's
+  `access_rules` into (page, role) checks for `AccessAgent` / `AccessValidator`,
+  and drops IDOR probes the declared policy allows. The operator states what is
+  *intended*; the validator establishes what the application *does*. Paratz never
+  infers the intended policy.
 - **Validators** (`validators/`): deterministic, non-LLM experiments that
   confirm a candidate is really exploitable — the core trust mechanism.
   `SqliValidator` uses a reproducible boolean-based differential oracle.

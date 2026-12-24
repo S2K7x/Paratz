@@ -107,7 +107,7 @@ class TestCoordinatorHonoursThePlan(unittest.TestCase):
         (approved,) = [e for e in events if e["event"] == "plan_approved"]
         self.assertEqual(approved["approved"], ["xss:id"])
         stages = {e["name"]: e["planned"] for e in events if e["event"] == "stage"}
-        self.assertEqual(stages, {"sqli": 0, "idor": 0, "xss": 1})
+        self.assertEqual(stages, {"sqli": 0, "idor": 0, "access": 0, "xss": 1})
         self.assertTrue(live_summary(events)["plan_approved"])
 
     def test_ticked_sqli_is_proven(self):

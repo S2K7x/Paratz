@@ -24,6 +24,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from typing import Any
 
+from .access import access_plan, access_test_id, idor_notes, permitted_idor_probes
 from .audit import AuditLog
 from .browser.base import BrowserProbe
 from .coordinator import (
@@ -70,6 +71,12 @@ CLASSES = {
         "label": "Access control / IDOR",
         "validator": "the attacker account reads an object the victim owns, "
         "compared with the attacker's own object",
+        "impact": "read-only requests",
+    },
+    "access": {
+        "label": "Privilege escalation",
+        "validator": "a role your access rules leave out gets the same page as an "
+        "allowed role; anonymous and missing-page requests must differ",
         "impact": "read-only requests",
     },
     "xss": {
@@ -127,6 +134,7 @@ def discover_for_plan(
         http=http, authorize=roe.scope.is_authorized, audit=audit, browser=browser
     ).crawl([target])
     crawl.declared = declared.declared
+    crawl.declared_gets = declared.declared_gets
     crawl.spec_operations = declared.spec_operations
     crawl.spec_skipped = declared.spec_skipped
     audit.record(
@@ -154,7 +162,8 @@ class PlannedTest:
     attacker: str | None = None
     victim: str | None = None
     # Where the input lives: "target" (a parameter of the target URL) or, for a
-    # discovered one, "query" | "form" | "json" | "path"; "login" for a login.
+    # discovered one, "query" | "form" | "json" | "path"; "login" for a
+    # login, "page" for a whole page (authorization matrix).
     location: str = "target"
 
     def to_dict(self) -> dict[str, Any]:
@@ -251,8 +260,22 @@ def build_plan(
             )
         )
     else:
+        own = idor_probes(target, roe.accounts)
+        discovered = discovered_idor_probes(found, roe.accounts)
+        for note in idor_notes(own + discovered, roe.access_rules):
+            plan.append(
+                item(
+                    "idor",
+                    id=None,
+                    url=target,
+                    param=None,
+                    why=note,
+                    available=False,
+                    note="add an 'all_objects' access rule to decide it",
+                )
+            )
         seen: set[str] = set()
-        for probe in idor_probes(target, roe.accounts):
+        for probe in permitted_idor_probes(own, roe.access_rules):
             tid = test_id("idor", probe.param, probe.attacker.name, probe.victim.name)
             if tid in seen:
                 continue
@@ -272,7 +295,7 @@ def build_plan(
                 )
             )
         seen_discovered: set[str] = set()
-        for probe in discovered_idor_probes(found, roe.accounts):
+        for probe in permitted_idor_probes(discovered, roe.access_rules):
             tid = probe_id(probe)
             if tid in seen_discovered:
                 continue
@@ -291,6 +314,37 @@ def build_plan(
                     location=probe.location,
                 )
             )
+
+    matrix = access_plan(target, roe, roe.accounts, discovery)
+    for cell in matrix.probes:
+        plan.append(
+            item(
+                "access",
+                id=access_test_id(cell),
+                url=cell.url,
+                param=None,
+                attacker=cell.actor.name,
+                victim=cell.privileged.name,
+                why=f"Your access rules do not give the role '{cell.actor.role}' this page: "
+                f"'{cell.actor.name}' requests it, compared with '{cell.privileged.name}' "
+                f"(role '{cell.privileged.role}').",
+                available=exploit,
+                note=off_note,
+                location="page",
+            )
+        )
+    for note in matrix.notes:
+        plan.append(
+            item(
+                "access",
+                id=None,
+                url=target,
+                param=None,
+                why=note,
+                available=False,
+                note="cannot be tested as declared",
+            )
+        )
 
     xss_note = (
         None

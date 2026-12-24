@@ -6,6 +6,11 @@ from . import __version__
 from .coordinator import RunResult
 
 
+def _cell(text: str) -> str:
+    """``text`` as one Markdown table cell."""
+    return text.replace("|", "\\|").replace("\n", " ")
+
+
 def to_markdown(result: RunResult) -> str:
     lines = [
         "# Paratz scan report",
@@ -150,6 +155,27 @@ def to_markdown(result: RunResult) -> str:
             ),
             "",
         ]
+    if result.access_cells or result.access_notes:
+        lines += [
+            "## Authorization matrix",
+            "",
+            (
+                "Each role that the access rules leave out of a page requested that page "
+                "(`GET` only). *Not concluded* is neither a finding nor a pass: check it "
+                "by hand."
+            ),
+            "",
+        ]
+        if result.access_cells:
+            lines += ["| Page | Role | Result |", "|---|---|---|"]
+            lines += [
+                f"| `{_cell(c.url)}` | {_cell(c.role)} | "
+                f"{_cell(c.outcome + (f': {c.detail}' if c.detail else ''))} |"
+                for c in result.access_cells
+            ]
+            lines.append("")
+        if result.access_notes:
+            lines += ["Not tested:", "", *[f"- {n}" for n in result.access_notes], ""]
     if result.spec_skipped:
         lines += [
             "## API operations and inputs not tested",

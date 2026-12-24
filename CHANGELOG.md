@@ -24,7 +24,26 @@ Phase 6 **v0.5 — API engine**, in progress.
   used stops the CLI with exit code 2 before any traffic. New
   `openapi_import` / `openapi_error` audit records (counts, no example values).
 
+- **Authorization matrix: roles and privilege escalation (v0.5 slice)**. Accounts
+  can declare a `role`, and the rules of engagement can declare `access_rules`:
+  which `roles` may read a path. Every other declared role then requests each
+  page there (`GET` only). A new `AccessValidator` proves an escalation
+  (CWE-862) when that role gets exactly what an allowed account gets,
+  reproducibly, while an anonymous request and a request for a missing page do
+  not. Pages come from exact rule paths, imported API `GET` operations and the
+  target URL, never from crawled links. The report has an **Authorization
+  matrix** table that also lists what was *denied*, *not concluded* and *not
+  tested*. Each check is a row in the reviewed plan and a stage in the live view.
+- **`all_objects` access rules**: roles meant to read every object under a path
+  are not tested for IDOR there, so content shared between logged-in users is no
+  longer reported once declared.
+
 ### Changed
+- IDOR between two accounts with *different* declared roles is tested only where
+  an `all_objects` rule applies; the report counts what was left out. Accounts
+  without a `role` behave as before.
+- A parameterless `GET` operation that is out of scope is now listed among the
+  specification's untested operations.
 - The web UI accepts up to 5,000 approved tests per launch (was 500) and a 1 MiB
   request body (was 16 KiB), since an imported API can add hundreds of rows.
 

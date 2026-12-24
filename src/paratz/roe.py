@@ -16,7 +16,7 @@ import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .scope import Scope, validate_allowed_host_pattern
+from .scope import Scope, _match, normalize_path, validate_allowed_host_pattern
 
 # Markers left in the `init-roe` template. A RoE that still contains one has not
 # been filled in, so it does not record a real authorization and is refused.
@@ -187,13 +187,16 @@ class Account:
     ``owned_object_ids`` lists object references the account legitimately owns,
     which the validator uses as the victim's objects and the attacker's own
     control object. ``login``, when given, lets Paratz obtain (and refresh) the
-    session itself instead of relying on a pasted, expiring cookie.
+    session itself instead of relying on a pasted, expiring cookie. ``role``
+    (``user``, ``admin``, any name) places the account in the authorization
+    matrix, together with the RoE's ``access_rules``.
     """
 
     name: str
     headers: dict[str, str] = field(default_factory=dict)
     owned_object_ids: list[str] = field(default_factory=list)
     login: LoginSpec | None = None
+    role: str = ""
 
     @classmethod
     def from_dict(cls, data: dict) -> Account:
@@ -215,11 +218,81 @@ class Account:
         if not isinstance(owned, list):
             raise ValueError(f"account {name!r}: 'owned_object_ids' must be a list")  # noqa: TRY004
         login = data.get("login")
+        role = _optional_str(data, "role", f"account {name!r}").strip()
+        if role.lower() == ANONYMOUS:
+            raise ValueError(
+                f"account {name!r}: the role {ANONYMOUS!r} is reserved for requests "
+                "without credentials"
+            )
         return cls(
             name=name,
             headers={str(k): str(v) for k, v in headers.items()},
             owned_object_ids=[str(v) for v in owned],
             login=LoginSpec.from_dict(login, name) if login is not None else None,
+            role=role,
+        )
+
+
+# The role of a request without credentials; no account can declare it.
+ANONYMOUS = "anonymous"
+
+
+@dataclass
+class AccessRule:
+    """What the operator says the application's own access policy is for a path.
+
+    Whether a role *should* read a page is a decision of the application's
+    owner. It cannot be observed from outside, so Paratz never guesses it: it
+    only tests a role against a rule written here.
+
+    - ``roles``: the only roles meant to read this path. Another role that
+      reads it is a vertical privilege escalation.
+    - ``all_objects``: the roles meant to read *every* object under this path,
+      whoever owns it (a support team, or every user for a shared catalogue).
+      They are not probed for IDOR there; an empty list means nobody.
+
+    ``path`` is a glob matched like ``scope.denied_paths``. For each of the two
+    settings, the first rule that matches the path and carries it applies.
+    """
+
+    path: str
+    roles: list[str] | None = None
+    all_objects: list[str] | None = None
+
+    @classmethod
+    def from_dict(cls, data: object) -> AccessRule:
+        if not isinstance(data, dict):
+            raise ValueError("each entry of 'access_rules' must be a JSON object")  # noqa: TRY004
+        path = data.get("path")
+        if not isinstance(path, str) or not path.startswith("/"):
+            raise ValueError(f"access rule: 'path' must start with '/', got {path!r}")
+        where = f"access rule {path!r}"
+        # A misspelt key would silently drop part of the policy.
+        unknown = sorted(set(data) - {"path", "roles", "all_objects"})
+        if unknown:
+            raise ValueError(f"{where}: unknown setting(s) {', '.join(map(str, unknown))}")
+        roles, all_objects = (
+            [r.strip() for r in _string_list(data, key, where=f"{where}: ")]
+            if data.get(key) is not None
+            else None
+            for key in ("roles", "all_objects")
+        )
+        if roles is None and all_objects is None:
+            raise ValueError(f"{where}: give 'roles' and/or 'all_objects'")
+        if roles is not None and not roles:
+            raise ValueError(f"{where}: 'roles' must name at least one role")
+        return cls(path=path, roles=roles, all_objects=all_objects)
+
+    @property
+    def is_literal(self) -> bool:
+        """True when ``path`` names one page rather than a pattern."""
+        return not any(c in self.path for c in "*?[")
+
+    def covers(self, url: str) -> bool:
+        path = normalize_path(urllib.parse.urlsplit(url).path)
+        # '/admin/*' also covers '/admin' itself, as in scope.denied_paths.
+        return _match(path, self.path) or (
+            self.path.endswith("/*") and _match(path, self.path[:-2])
         )
 
 
@@ -249,6 +322,9 @@ class RulesOfEngagement:
     # Local OpenAPI/Swagger files describing the target's API (see openapi.py).
     # They only add inputs to test; the scope above still decides every URL.
     api_specs: list[str] = field(default_factory=list)
+    # The application's intended access policy, for the authorization matrix.
+    # Rules never widen the scope: every URL still passes the check above.
+    access_rules: list[AccessRule] = field(default_factory=list)
     notes: str = ""
 
     @classmethod
@@ -289,6 +365,9 @@ class RulesOfEngagement:
                 raise ValueError(error)
         _validate_cidrs(scope.allowed_cidrs)
         accounts = [Account.from_dict(a) for a in _account_list(data)]
+        rules = data.get("access_rules")
+        if rules is not None and not isinstance(rules, list):
+            raise ValueError("'access_rules' must be a list of objects")
         roe = cls(
             authorized_by=authorized_by,
             scope=scope,
@@ -298,6 +377,7 @@ class RulesOfEngagement:
             consensus_runs=_consensus_runs(data),
             accounts=accounts,
             api_specs=_string_list(data, "api_specs", where=""),
+            access_rules=[AccessRule.from_dict(r) for r in rules or []],
             notes=str(data.get("notes", "")),
         )
         roe._refuse_placeholders()

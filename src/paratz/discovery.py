@@ -146,6 +146,9 @@ class CrawlResult:
     # crawled ones in the ``*_input_points`` methods below, after them, so a
     # real value the crawl saw wins over a sample for the same input.
     declared: list[DeclaredPoint] = field(default_factory=list)
+    # Every in-scope GET operation of a specification, as a concrete URL, with
+    # or without inputs: the endpoints of the authorization matrix.
+    declared_gets: list[str] = field(default_factory=list)
     spec_operations: int = 0
     spec_skipped: list[str] = field(default_factory=list)  # "GET /x: reason"
 

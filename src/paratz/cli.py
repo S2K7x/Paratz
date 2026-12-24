@@ -457,6 +457,14 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             f"inputs imported: {result.spec_points}  not tested: {len(result.spec_skipped)}"
         )
     print(f"  injection points tested: {result.injection_points_tested}")
+    if result.access_cells or result.access_notes:
+        proven = sum(1 for c in result.access_cells if c.outcome == "escalation proven")
+        undecided = sum(1 for c in result.access_cells if c.outcome.startswith("not "))
+        print(
+            f"  authorization matrix: {len(result.access_cells)} role/page checks, "
+            f"{proven} escalation(s) proven, "
+            f"{undecided + len(result.access_notes)} not decided (see the report)"
+        )
     if result.accounts_logged_in:
         print(
             f"  accounts logged in: {result.accounts_logged_in}"

@@ -202,6 +202,7 @@ def runs_in_directory(directory: Path) -> list[RunSummary]:
                 0,
                 _count(event.get("injection_points"))
                 + _count(event.get("idor_probes"))
+                + _count(event.get("access_probes"))
                 + _count(event.get("xss_points"))
                 - _count(event.get("not_tested")),  # stopped before reaching them
             )

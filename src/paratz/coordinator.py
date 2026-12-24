@@ -22,6 +22,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
+from .access import (
+    AccessCell,
+    access_plan,
+    access_test_id,
+    idor_notes,
+    permitted_idor_probes,
+)
+from .agents.access import AccessAgent, AccessProbe
 from .agents.base import AgentContext
 from .agents.idor import IdorAgent, IdorProbe
 from .agents.mapper import MapperAgent
@@ -38,7 +46,7 @@ from .knowledge import IDOR_METHODOLOGY
 from .llm.base import LLMProvider, Message, Role
 from .llm.stub import StubProvider
 from .openapi import SpecError, import_spec
-from .roe import Account, RulesOfEngagement
+from .roe import AccessRule, Account, RulesOfEngagement
 from .sandbox.base import Sandbox
 from .sandbox.noop import NoopSandbox
 from .sessions import SessionManager, SessionRefreshingHttpClient
@@ -72,6 +80,11 @@ class RunResult:
     # IDOR probes whose object reference is a field of a discovered JSON request
     # body (v0.4). Counted within idor_probes_tested too; broken out for the report.
     idor_json_probes_tested: int = 0
+    # Authorization matrix (v0.5): one cell per restricted endpoint and role the
+    # access rules leave out, and what could not be tested for lack of an
+    # account, an endpoint or a rule.
+    access_cells: list[AccessCell] = field(default_factory=list)
+    access_notes: list[str] = field(default_factory=list)
     xss_points_tested: int = 0
     # Of which a field of a discovered POST form, submitted by the browser
     # (v0.4). Counted within xss_points_tested too; broken out for the report.
@@ -416,7 +429,12 @@ def discovered_idor_probes(inputs: DiscoveredInputs, accounts: list[Account]) ->
     )
 
 
-def discovered_test_ids(inputs: DiscoveredInputs, accounts: list[Account], xss: bool) -> list[str]:
+def discovered_test_ids(
+    inputs: DiscoveredInputs,
+    accounts: list[Account],
+    xss: bool,
+    rules: list[AccessRule] | None = None,
+) -> list[str]:
     """Every test id a scan would run on ``inputs``, in run order, de-duplicated.
 
     SQLi on every discovered point; IDOR on path/body/JSON references (two
@@ -426,7 +444,8 @@ def discovered_test_ids(inputs: DiscoveredInputs, accounts: list[Account], xss: 
     ids: list[str] = []
     for p in inputs.query + inputs.form + inputs.json + inputs.path:
         ids.append(point_id("sqli", p))
-    ids += [probe_id(p) for p in discovered_idor_probes(inputs, accounts)]
+    idor = permitted_idor_probes(discovered_idor_probes(inputs, accounts), rules or [])
+    ids += [probe_id(p) for p in idor]
     if xss:
         ids += [point_id("xss", p) for p in inputs.query + inputs.path + inputs.form]
     return list(dict.fromkeys(ids))
@@ -598,12 +617,20 @@ class Coordinator:
             every = [test_id(k, p.param) for k in kinds for p in all_points]
             every += [
                 test_id("idor", p.param, p.attacker.name, p.victim.name)
-                for p in idor_probes(target, self.roe.accounts)
+                for p in permitted_idor_probes(
+                    idor_probes(target, self.roe.accounts), self.roe.access_rules
+                )
             ]
             if exploitation:
                 every += [login_test_id(a.name) for a in self.roe.accounts if a.login is not None]
+                every += [
+                    access_test_id(p)
+                    for p in access_plan(target, self.roe, self.roe.accounts, self.discovery).probes
+                ]
             if reviewed is not None:
-                every += discovered_test_ids(reviewed, self.roe.accounts, real_browser)
+                every += discovered_test_ids(
+                    reviewed, self.roe.accounts, real_browser, self.roe.access_rules
+                )
             not_selected = sorted({t for t in every if t not in self.approved})
             self.audit.record(
                 "plan_approved",
@@ -791,9 +818,15 @@ class Coordinator:
                     known=len(known),
                     model_added=len(extra_params),
                 )
+        rules = self.roe.access_rules
+        own_idor = idor_probes(target, accounts, extra_params=extra_params)
+        path_all = path_idor_probes(path_points, accounts)
+        body_all = body_idor_probes(body_points, accounts)
+        json_all = json_idor_probes(json_points, accounts)
+        access_notes = idor_notes(own_idor + path_all + body_all + json_all, rules)
         probes = [
             p
-            for p in idor_probes(target, accounts, extra_params=extra_params)
+            for p in permitted_idor_probes(own_idor, rules)
             if approved(test_id("idor", p.param, p.attacker.name, p.victim.name))
         ]
 
@@ -803,15 +836,16 @@ class Coordinator:
         # URL and account pair). The real-id substitution and the differential
         # oracle do the proving, so no model is trusted to create a finding.
         def chosen_probes(found: list[IdorProbe]) -> list[IdorProbe]:
+            found = permitted_idor_probes(found, rules)
             if self.approved is None:
                 return found
             return [p for p in found if probe_id(p) in self.approved]
 
-        path_idor = chosen_probes(path_idor_probes(path_points, accounts))
+        path_idor = chosen_probes(path_all)
         probes += path_idor
-        body_idor = chosen_probes(body_idor_probes(body_points, accounts))
+        body_idor = chosen_probes(body_all)
         probes += body_idor
-        json_idor = chosen_probes(json_idor_probes(json_points, accounts))
+        json_idor = chosen_probes(json_all)
         probes += json_idor
         self.audit.record(
             "stage",
@@ -846,6 +880,48 @@ class Coordinator:
                 return found
 
             findings.extend(guarded(detect_idor, "idor", probe.url, probe.param))
+
+        # Authorization matrix: each role the access rules leave out, against each
+        # restricted endpoint, proven by the role differential. Inert without
+        # roles on the accounts and ``access_rules`` in the RoE.
+        matrix = access_plan(target, self.roe, accounts, crawl)
+        access_notes = matrix.notes + access_notes
+        access_probes = [p for p in matrix.probes if approved(access_test_id(p))]
+        cells: list[AccessCell] = []
+        self.audit.record(
+            "stage", name="access", planned=len(access_probes), not_testable=len(access_notes)
+        )
+        for access_probe in access_probes:
+            cell = AccessCell(access_probe.url, access_probe.actor.role, "not tested")
+            cells.append(cell)
+
+            def detect_access(
+                probe: AccessProbe = access_probe, cell: AccessCell = cell
+            ) -> list[Finding]:
+                worker = AccessAgent()
+                who = {
+                    "url": probe.url,
+                    "attacker": probe.actor.name,
+                    "victim": probe.privileged.name,
+                }
+                self.audit.record(
+                    "worker_spawn", objective=AccessAgent.objective, role=worker.role, **who
+                )
+                found = worker.run_probe(ctx, probe)
+                self.audit.record("worker_done", findings=len(found), **who)
+                # With consensus, an undecided run is not overwritten by a later
+                # "denied" one: the runs did not agree on a denial.
+                if worker.confirmed or worker.inconclusive:
+                    cell.outcome = "not concluded"
+                    cell.detail = worker.inconclusive or "not reproduced by a majority of runs"
+                elif cell.outcome == "not tested":
+                    cell.outcome = "denied"
+                return found
+
+            proven = guarded(detect_access, "access", access_probe.url, access_probe.actor.role)
+            if proven:
+                cell.outcome, cell.detail = "escalation proven", ""
+            findings.extend(proven)
 
         # Reflected XSS: one ephemeral worker per injection point, proven by
         # in-browser execution. With the default no-op browser this stage runs
@@ -964,6 +1040,7 @@ class Coordinator:
             idor_path_probes=idor_path_tested,
             idor_body_probes=idor_body_tested,
             idor_json_probes=idor_json_tested,
+            access_probes=len(cells) if exploitation else 0,
             xss_points=tested[2],
             xss_body_points=xss_body_tested,
             accounts_logged_in=logged_in,
@@ -990,6 +1067,8 @@ class Coordinator:
             idor_path_probes_tested=idor_path_tested,
             idor_body_probes_tested=idor_body_tested,
             idor_json_probes_tested=idor_json_tested,
+            access_cells=cells if exploitation else [],
+            access_notes=access_notes if exploitation else [],
             xss_points_tested=tested[2],
             xss_body_points_tested=xss_body_tested,
             crawled_pages=crawled_pages,

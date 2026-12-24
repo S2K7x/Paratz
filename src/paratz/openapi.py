@@ -365,6 +365,7 @@ def import_spec(
     parts = urlsplit(target)
     origin = f"{parts.scheme}://{parts.netloc}"
     points: list[DeclaredPoint] = []
+    gets: list[str] = []
     skipped: list[str] = []
     operations = 0
     truncated = False
@@ -389,12 +390,14 @@ def import_spec(
             reader.nodes = 0
             params = _parameters(reader, path_item, operation)
             base = _base_path(spec, operation, path_item)
-            found, left_out = _operation_points(
+            url, found, left_out = _operation_points(
                 reader, spec, operation, method, origin, base + template, params
             )
-            if found and not authorize(found[0].url):
+            if (found or method == "get") and not authorize(url):
                 skipped.append(f"{name}: out of the authorized scope")
                 continue
+            if method == "get":
+                gets.append(url)
             points += found
             if left_out:
                 skipped.append(f"{name}: not tested: {', '.join(left_out)}")
@@ -408,6 +411,7 @@ def import_spec(
             f"or {MAX_POINTS} inputs"
         )
     crawl.declared += points
+    crawl.declared_gets += gets
     crawl.spec_operations += operations
     crawl.spec_skipped += skipped
     audit.record(
@@ -427,8 +431,8 @@ def _operation_points(
     origin: str,
     template: str,
     params: list[dict[str, Any]],
-) -> tuple[list[DeclaredPoint], list[str]]:
-    """The testable inputs of one operation, and the inputs left out."""
+) -> tuple[str, list[DeclaredPoint], list[str]]:
+    """The URL of one operation, its testable inputs, and the inputs left out."""
     declared = {p["name"]: p for p in params if p["in"] == "path"}
 
     def fill(match: re.Match[str]) -> str:
@@ -476,16 +480,16 @@ def _operation_points(
                 )
             elif _PLACEHOLDER.search(segment):
                 left_out.append(f"path parameter in '{segment}' (part of a segment)")
-        return points, left_out
+        return with_query(), points, left_out
 
     # The path and query transports are GET requests, so on a POST operation only
     # the body is tested.
     left_out += [f"{p['in']} parameter {p['name']}" for p in params if p["in"] in ("path", "query")]
     body = _body(reader, spec, operation, params)
     if body is None:
-        return points, left_out
+        return with_query(), points, left_out
     if isinstance(body, str):
-        return points, [*left_out, body]
+        return with_query(), points, [*left_out, body]
     enctype, fields, required = body
     location = "json" if enctype == JSON_ENCTYPE else "form"
     for name, value in fields.items():
@@ -496,4 +500,4 @@ def _operation_points(
             continue
         siblings = {k: v for k, v in fields.items() if k != name and k in required}
         points.append(DeclaredPoint(location, with_query(), name, text, siblings=siblings))
-    return points, left_out
+    return with_query(), points, left_out
