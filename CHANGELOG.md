@@ -47,6 +47,17 @@ Phase 6 **v0.5 — API engine**, in progress.
   and in the report's matrix. Rules without a text are listed as not tested
   without logging in.
 
+- **IDOR through discovered query parameters (v0.5 slice)**. Query parameters
+  found by the crawl or declared by an API specification are now tested for IDOR
+  against accounts that declare a `private_text`, a text only that account's own
+  objects contain. `?page=2` gives two accounts two different pages just like
+  `?id=2`, so the validator also requires that text in the attacker's copy, and
+  its absence from the attacker's own object, from the anonymous reply and from
+  an echo of the requested id. The text is never written to the audit log or the
+  report. Parameters not tested are listed: those without a text, and links whose
+  name suggests a change or a logout (`/cart/delete?id=1`), which are never
+  requested with an account's session in this stage.
+
 ### Changed
 - IDOR between two accounts with *different* declared roles is tested only where
   an `all_objects` rule applies; the report counts what was left out. Accounts

@@ -17,10 +17,11 @@ prove -> fix -> retest loop.
 from __future__ import annotations
 
 import json
+import re
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import parse_qsl, urlencode, urlsplit
+from urllib.parse import parse_qsl, unquote_plus, urlencode, urlsplit
 
 from .access import (
     AccessCell,
@@ -70,6 +71,9 @@ class RunResult:
     # Counted within injection_points_tested too; broken out for the report.
     path_points_tested: int = 0
     idor_probes_tested: int = 0
+    # IDOR probes whose object reference is a discovered query parameter (v0.5).
+    # Counted within idor_probes_tested too; broken out for the report.
+    idor_query_probes_tested: int = 0
     # IDOR probes whose object reference is a discovered URL path segment
     # (REST-style ids, v0.4). Counted within idor_probes_tested too; broken out
     # for the report.
@@ -209,6 +213,78 @@ def idor_probes(
                         )
                     )
     return probes
+
+
+# Names that suggest a GET changes something or ends the session. IDOR probes carry
+# an account's session, so a discovered link like ``/cart/delete?id=1`` or
+# ``/logout?next=/`` is reported as not tested instead of being requested.
+_STATE_CHANGING = re.compile(
+    r"delete|remove|destroy|erase|purge|revoke|cancel|disable|deactivate|unsubscribe|reset"
+    r"|log[-_ ]?(?:out|off)|sign[-_ ]?(?:out|off)",
+    re.IGNORECASE,
+)
+
+
+def _may_change_state(point: InjectionPoint) -> bool:
+    parts = urlsplit(point.url)
+    return any(
+        _STATE_CHANGING.search(unquote_plus(text))
+        for text in (parts.path, parts.query, point.param)
+    )
+
+
+def query_idor_probes(
+    query_points: list[InjectionPoint], accounts: list[Account]
+) -> list[IdorProbe]:
+    """Attacker/victim probes for *discovered* query parameters.
+
+    Unlike a REST-style path id, a query parameter found on a link may be a page
+    number or a filter, and ``/news?page=2`` also gives two accounts two different
+    pages. Nothing in the replies tells the two apart, so a victim is probed only
+    if its account declares a ``private_text``, which the validator then requires
+    in the reply. :func:`query_idor_notes` reports what this leaves out.
+    """
+    return [
+        IdorProbe(
+            url=point.url,
+            param=point.param,
+            attacker=attacker,
+            victim=victim,
+            victim_value=victim_value,
+            attacker_value=attacker.owned_object_ids[0],
+            private_text=victim.private_text,
+        )
+        for point in query_points
+        if not _may_change_state(point)
+        for attacker in accounts
+        if attacker.owned_object_ids
+        for victim in accounts
+        if victim is not attacker and victim.private_text
+        for victim_value in dict.fromkeys(victim.owned_object_ids)
+        if victim_value != attacker.owned_object_ids[0]
+    ]
+
+
+def query_idor_notes(query_points: list[InjectionPoint], accounts: list[Account]) -> list[str]:
+    """What :func:`query_idor_probes` left out, and why."""
+    owners = [a for a in accounts if a.owned_object_ids]
+    if len(owners) < 2 or not query_points:
+        return []
+    notes = [
+        f"parameter '{p.param}' of {p.url}: not tested for IDOR, because the name suggests "
+        "that the request changes data or logs out"
+        for p in query_points
+        if _may_change_state(p)
+    ]
+    testable = len(query_points) - len(notes)
+    missing = [a.name for a in owners if not a.private_text]
+    if testable and missing:
+        notes.append(
+            f"{testable} discovered query parameter(s) not tested for IDOR against objects of "
+            f"{', '.join(missing)}: a page number cannot be told from an object reference; "
+            "give the account a 'private_text' that only its own objects contain"
+        )
+    return notes
 
 
 def path_idor_probes(path_points: list[InjectionPoint], accounts: list[Account]) -> list[IdorProbe]:
@@ -421,9 +497,10 @@ def probe_id(probe: IdorProbe) -> str:
 
 
 def discovered_idor_probes(inputs: DiscoveredInputs, accounts: list[Account]) -> list[IdorProbe]:
-    """IDOR probes over discovered path, form-body and JSON-body references."""
+    """IDOR probes over discovered query, path, form-body and JSON-body references."""
     return (
-        path_idor_probes(inputs.path, accounts)
+        query_idor_probes(inputs.query, accounts)
+        + path_idor_probes(inputs.path, accounts)
         + body_idor_probes(inputs.form, accounts)
         + json_idor_probes(inputs.json, accounts)
     )
@@ -438,7 +515,7 @@ def discovered_test_ids(
     """Every test id a scan would run on ``inputs``, in run order, de-duplicated.
 
     SQLi on every discovered point; IDOR on path/body/JSON references (two
-    accounts needed); reflected XSS on query, path and form-body points (a JSON
+    accounts needed) and on query parameters (a ``private_text`` needed too); reflected XSS on query, path and form-body points (a JSON
     reply is not rendered as a page) when a real browser is available.
     """
     ids: list[str] = []
@@ -820,18 +897,20 @@ class Coordinator:
                 )
         rules = self.roe.access_rules
         own_idor = idor_probes(target, accounts, extra_params=extra_params)
+        query_all = query_idor_probes(crawl_query, accounts)
         path_all = path_idor_probes(path_points, accounts)
         body_all = body_idor_probes(body_points, accounts)
         json_all = json_idor_probes(json_points, accounts)
-        access_notes = idor_notes(own_idor + path_all + body_all + json_all, rules)
+        access_notes = idor_notes(own_idor + query_all + path_all + body_all + json_all, rules)
+        access_notes += query_idor_notes(crawl_query, accounts)
         probes = [
             p
             for p in permitted_idor_probes(own_idor, rules)
             if approved(test_id("idor", p.param, p.attacker.name, p.victim.name))
         ]
 
-        # IDOR over object references the crawler discovered: REST-style path
-        # ids, POST form-body fields and JSON-body fields. Without a plan all of
+        # IDOR over object references the crawler discovered: query
+        # parameters (with a private text), REST-style path ids, POST form-body fields and JSON-body fields. Without a plan all of
         # them run; under a reviewed plan only the approved probes (by location,
         # URL and account pair). The real-id substitution and the differential
         # oracle do the proving, so no model is trusted to create a finding.
@@ -841,6 +920,8 @@ class Coordinator:
                 return found
             return [p for p in found if probe_id(p) in self.approved]
 
+        query_idor = chosen_probes(query_all)
+        probes += query_idor
         path_idor = chosen_probes(path_all)
         probes += path_idor
         body_idor = chosen_probes(body_all)
@@ -851,6 +932,7 @@ class Coordinator:
             "stage",
             name="idor",
             planned=len(probes),
+            query_probes=len(query_idor),
             path_probes=len(path_idor),
             body_probes=len(body_idor),
             json_probes=len(json_idor),
@@ -1020,6 +1102,7 @@ class Coordinator:
         body_tested = len(sqli_body) if exploitation else 0
         json_tested = len(sqli_json) if exploitation else 0
         path_tested = len(sqli_path) if exploitation else 0
+        idor_query_tested = len(query_idor) if exploitation else 0
         idor_path_tested = len(path_idor) if exploitation else 0
         idor_body_tested = len(body_idor) if exploitation else 0
         idor_json_tested = len(json_idor) if exploitation else 0
@@ -1037,6 +1120,7 @@ class Coordinator:
             json_points=json_tested,
             path_points=path_tested,
             idor_probes=tested[1],
+            idor_query_probes=idor_query_tested,
             idor_path_probes=idor_path_tested,
             idor_body_probes=idor_body_tested,
             idor_json_probes=idor_json_tested,
@@ -1064,6 +1148,7 @@ class Coordinator:
             json_points_tested=json_tested,
             path_points_tested=path_tested,
             idor_probes_tested=tested[1],
+            idor_query_probes_tested=idor_query_tested,
             idor_path_probes_tested=idor_path_tested,
             idor_body_probes_tested=idor_body_tested,
             idor_json_probes_tested=idor_json_tested,

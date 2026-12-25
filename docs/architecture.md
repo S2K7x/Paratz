@@ -63,6 +63,10 @@ Rationale and sources are in `research/03-architecture-and-techniques.md` and
   (`AnonymousAccessValidator`, CWE-306). The operator states what is
   *intended*; the validator establishes what the application *does*. Paratz never
   infers the intended policy.
+- **IDOR on discovered query parameters** (v0.5): a page number and an object
+  reference behave alike, so the probe carries the victim account's declared
+  `private_text` and `IdorValidator` requires it in the reply. Without one the
+  parameter is reported as not tested.
 - **Validators** (`validators/`): deterministic, non-LLM experiments that
   confirm a candidate is really exploitable — the core trust mechanism.
   `SqliValidator` uses a reproducible boolean-based differential oracle.

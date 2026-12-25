@@ -28,7 +28,19 @@ The vulnerability is confirmed only when ALL hold, reproducibly:
 
 A correctly authorized endpoint fails condition 1 (it returns 403, the
 attacker's own record, or nothing for a foreign id), so the oracle stays
-negative. A public page fails condition 2 or 3. The experiment is repeated once to
+negative. A public page fails condition 2 or 3.
+
+One case passes all three without being a flaw: content every logged-in user may
+read, such as ``/news?page=2``. Where the parameter is not known to be an object
+reference, the caller passes ``private_text``, a text the operator says only the
+victim's objects contain, and a fourth condition applies:
+
+4. the attacker's copy of the victim's object contains that text, while the
+   attacker's own object and the anonymous reply do not. An application that only
+   echoes the requested value is ruled out by checking that the attacker's own
+   reply, with the victim's id written in place of the attacker's, still lacks it.
+
+The experiment is repeated once to
 require the behaviour to be reproducible before it is believed.
 """
 
@@ -65,6 +77,7 @@ class IdorValidator:
         victim_headers: dict[str, str],
         victim_value: str,
         spec: RequestSpec | None = None,
+        private_text: str | None = None,
     ) -> ValidationResult:
         """Prove or refute a horizontal IDOR between two accounts.
 
@@ -75,6 +88,9 @@ class IdorValidator:
         segment. The differential experiment is identical either way — it does
         not care how the reference reaches the endpoint, only whether changing it
         crosses an ownership boundary.
+
+        ``private_text`` adds condition 4 (see the module docstring). It never
+        appears in the result: it may be personal data.
         """
         spec = spec or RequestSpec.query(url, param)
 
@@ -99,9 +115,19 @@ class IdorValidator:
         if not (got_victim_data and is_per_owner):
             return negative
 
+        if private_text is not None:
+            echoed = attacker_self.body.replace(attacker_value, victim_value)
+            if (
+                not private_text
+                or private_text not in attacker_cross.body
+                or private_text in attacker_self.body
+                or private_text in echoed
+            ):
+                return negative
+
         # Control: content anyone can read without logging in is not the victim's.
         anonymous = spec.send(http, victim_value)
-        if _same(anonymous, victim_self):
+        if _same(anonymous, victim_self) or (private_text and private_text in anonymous.body):
             return negative
 
         # Reproduce once: a real authorization flaw behaves the same way again.
@@ -144,6 +170,14 @@ class IdorValidator:
             ),
             Evidence(description="Reproduced: the cross-account read held on a second run."),
         ]
+        ownership = ""
+        if private_text is not None:
+            ownership = (
+                " The record contains the text that the rules of engagement declare private "
+                "to the victim account; the attacker's own object and the anonymous reply do "
+                "not, so this is not content shared between logged-in users."
+            )
+            evidence.insert(-1, Evidence(description=ownership.strip()))
         return ValidationResult(
             confirmed=True,
             technique="cross-account differential",
@@ -154,6 +188,7 @@ class IdorValidator:
                 "victim's own authorized response), reproducibly. The attacker's own object "
                 "returns different content and a request without credentials does not return "
                 "the record, so the data is genuinely per-owner rather than public."
-            ),
+            )
+            + ownership,
             evidence=evidence,
         )

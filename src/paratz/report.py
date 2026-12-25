@@ -106,6 +106,9 @@ def to_markdown(result: RunResult) -> str:
             + ", ".join(
                 part
                 for part in (
+                    f"{result.idor_query_probes_tested} against a discovered query parameter"
+                    if result.idor_query_probes_tested
+                    else "",
                     f"{result.idor_path_probes_tested} against a URL path segment"
                     if result.idor_path_probes_tested
                     else "",
@@ -119,7 +122,8 @@ def to_markdown(result: RunResult) -> str:
                 if part
             )
             + ")"
-            if result.idor_path_probes_tested
+            if result.idor_query_probes_tested
+            or result.idor_path_probes_tested
             or result.idor_body_probes_tested
             or result.idor_json_probes_tested
             else ""
@@ -156,17 +160,16 @@ def to_markdown(result: RunResult) -> str:
             "",
         ]
     if result.access_cells or result.access_notes:
-        lines += [
-            "## Authorization matrix",
-            "",
-            (
-                "Each role that the access rules leave out of a page requested that page "
-                "(`GET` only); `anonymous` is a request without credentials. *Not concluded* is neither a finding nor a pass: check it "
-                "by hand."
-            ),
-            "",
-        ]
+        lines += ["## Authorization matrix", ""]
         if result.access_cells:
+            lines += [
+                (
+                    "Each role that the access rules leave out of a page requested that page "
+                    "(`GET` only); `anonymous` is a request without credentials. "
+                    "*Not concluded* is neither a finding nor a pass: check it by hand."
+                ),
+                "",
+            ]
             lines += ["| Page | Role | Result |", "|---|---|---|"]
             lines += [
                 f"| `{_cell(c.url)}` | {_cell(c.role)} | "

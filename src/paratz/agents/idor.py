@@ -41,6 +41,10 @@ class IdorProbe:
     # For a form or JSON point, the form's other fields, replayed with every probe so the
     # baseline request stays the real submission (only ``param`` is substituted).
     siblings: dict[str, str] = field(default_factory=dict)
+    # Set for a discovered query parameter, which may just as well be a page
+    # number: the proof then also needs this text, private to the victim, in the
+    # reply. Kept out of ``repr`` because it may be personal data.
+    private_text: str | None = field(default=None, repr=False)
 
     def spec(self) -> RequestSpec:
         """How the validator must send a probe for this object reference."""
@@ -101,6 +105,7 @@ class IdorAgent(Agent):
             victim_headers=probe.victim.headers,
             victim_value=probe.victim_value,
             spec=spec,
+            private_text=probe.private_text,
         )
         ctx.audit.record(
             "validate",

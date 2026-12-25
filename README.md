@@ -141,6 +141,31 @@ The report shows one row per page and role: *escalation proven*, *denied*, *not
 concluded* (with the reason) or *not tested*. A page that differs for each
 reader, for example one that greets them by name, ends up as *not concluded*.
 
+### Query parameters: object reference or page number?
+
+`/invoice?id=2` and `/news?page=2` look the same from outside: each account gets
+a different reply per value. Paratz therefore tests the query parameters it
+*discovers* (links, `GET` forms, API specifications) for IDOR only against
+accounts that declare a `private_text`:
+
+```json
+{"name": "bob", "headers": {"Cookie": "session=..."}, "owned_object_ids": ["2"], "private_text": "bob@corp.example"}
+```
+
+Pick a text that only this account's own objects contain, as it appears in the
+page's source (at least 4 characters, not part of an object id): an email
+address or an IBAN, not a name that a shared page may show. An IDOR is reported
+only if the other account gets the owner's exact reply with that text, while its
+own object and a request without credentials do not have it. The proof is as
+good as the text you give. It is not written to the audit log or the report.
+
+These requests carry the accounts' sessions, so **put any `GET` that changes
+something under `denied_paths`**. As a second safeguard, a discovered query
+parameter on a URL whose name suggests a change or a logout
+(`/cart/delete?id=1`) is not tested for IDOR. The report lists what was left
+out. Parameters in the target URL itself, path ids and body fields are tested as
+before, with or without a `private_text`.
+
 ### Test accounts that log themselves in
 
 Authorization tests (IDOR) need two or more accounts in `paratz.roe.json`. An

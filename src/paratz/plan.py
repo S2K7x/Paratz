@@ -36,6 +36,7 @@ from .coordinator import (
     login_test_id,
     point_id,
     probe_id,
+    query_idor_notes,
     test_id,
 )
 from .discovery import Crawler, CrawlResult
@@ -275,6 +276,18 @@ def build_plan(
                     note="add an 'all_objects' access rule to decide it",
                 )
             )
+        for note in query_idor_notes(found.query, roe.accounts):
+            plan.append(
+                item(
+                    "idor",
+                    id=None,
+                    url=target,
+                    param=None,
+                    why=note,
+                    available=False,
+                    note="not tested",
+                )
+            )
         seen: set[str] = set()
         for probe in permitted_idor_probes(own, roe.access_rules):
             tid = test_id("idor", probe.param, probe.attacker.name, probe.victim.name)
@@ -311,7 +324,12 @@ def build_plan(
                     victim=probe.victim.name,
                     why=f"Discovered: '{probe.param}' is {_WHERE[probe.location]} and may "
                     f"reference an object: account '{probe.attacker.name}' tries to read "
-                    f"objects owned by '{probe.victim.name}'.",
+                    f"objects owned by '{probe.victim.name}'."
+                    + (
+                        " Proven only if the reply contains that account's private text."
+                        if probe.private_text
+                        else ""
+                    ),
                     location=probe.location,
                 )
             )

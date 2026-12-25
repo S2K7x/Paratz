@@ -189,7 +189,11 @@ class Account:
     control object. ``login``, when given, lets Paratz obtain (and refresh) the
     session itself instead of relying on a pasted, expiring cookie. ``role``
     (``user``, ``admin``, any name) places the account in the authorization
-    matrix, together with the RoE's ``access_rules``.
+    matrix, together with the RoE's ``access_rules``. ``private_text`` is a text
+    that only this account's own objects contain. A discovered query parameter
+    may be a page number as well as an object reference, and both change the
+    reply; only this text shows whose data came back, so such parameters are
+    tested for IDOR only against accounts that declare one.
     """
 
     name: str
@@ -197,6 +201,7 @@ class Account:
     owned_object_ids: list[str] = field(default_factory=list)
     login: LoginSpec | None = None
     role: str = ""
+    private_text: str = ""
 
     @classmethod
     def from_dict(cls, data: dict) -> Account:
@@ -224,17 +229,32 @@ class Account:
                 f"account {name!r}: the role {ANONYMOUS!r} is reserved for requests "
                 "without credentials"
             )
+        text = _optional_str(data, "private_text", f"account {name!r}").strip()
+        if data.get("private_text") is not None and len(text) < MIN_PRIVATE_TEXT:
+            raise ValueError(
+                f"account {name!r}: 'private_text' must have at least {MIN_PRIVATE_TEXT} characters"
+            )
+        # A page that merely echoes the requested id would contain it.
+        if text and any(text.casefold() in str(v).casefold() for v in owned):
+            raise ValueError(
+                f"account {name!r}: 'private_text' must not be part of an owned object id; "
+                "give a text from the object's content"
+            )
         return cls(
             name=name,
             headers={str(k): str(v) for k, v in headers.items()},
             owned_object_ids=[str(v) for v in owned],
             login=LoginSpec.from_dict(login, name) if login is not None else None,
             role=role,
+            private_text=text,
         )
 
 
 # The role of a request without credentials; no account can declare it.
 ANONYMOUS = "anonymous"
+
+# Shorter texts turn up on unrelated pages by chance.
+MIN_PRIVATE_TEXT = 4
 
 
 @dataclass
@@ -404,6 +424,7 @@ class RulesOfEngagement:
             fields += [
                 (f"accounts[{account.name}].owned_object_ids", v) for v in account.owned_object_ids
             ]
+            fields.append((f"accounts[{account.name}].private_text", account.private_text))
             if account.login is not None:
                 fields.append((f"accounts[{account.name}].login.url", account.login.url))
                 fields += [
