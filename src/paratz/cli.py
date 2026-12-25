@@ -6,6 +6,7 @@
     paratz version
     paratz init-roe [--out paratz.roe.json]
     paratz scan --target URL --roe paratz.roe.json [--openapi FILE] [--out-dir OUT]
+    paratz retest --proofs OUT/proofs.json --roe paratz.roe.json
     paratz serve [--runs-dir DIR] [--port 8787]   (local read-only web UI)
 
 The scan exit code is non-zero when a proven finding at or above the severity
@@ -13,8 +14,9 @@ gate exists (so it can fail a CI job); it is also non-zero when the target is
 refused for being out of scope.
 
 Exit codes: 0 ok, 1 severity gate reached, 2 invalid/missing rules of
-engagement or API specification, 3 target refused (out of scope), 4 scan incomplete (some injection
-points could not be tested, e.g. the target was unreachable).
+engagement, API specification or proof file, 3 target refused (out of scope), 4 scan incomplete (some injection
+points could not be tested, e.g. the target was unreachable, or an earlier finding
+could neither be proven again nor shown to be fixed).
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from . import __version__
 from .browser import build_browser
@@ -34,6 +37,9 @@ from .llm import build_provider
 from .llm import write_template as write_models_template
 from .massassign import PROVEN
 from .openapi import SpecError, load_spec
+from .proofs import PROOFS_FILE, ProofError, load_proofs, save_proofs, update_proofs
+from .report import retest_markdown
+from .retest import Retest, run_retest
 from .roe import RulesOfEngagement, write_template
 from .scanning import run_scan
 
@@ -419,6 +425,20 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         return 2
 
     out_dir = Path(args.out_dir)
+    # Findings of earlier runs are checked again: those of --retest, or those of
+    # the last scan in this folder, for this target only.
+    replayed, kept = [], []
+    source = Path(args.retest) if args.retest else out_dir / PROOFS_FILE
+    if args.retest or source.exists():
+        try:
+            earlier = load_proofs(source)
+        except ProofError as exc:
+            print(f"invalid proof file: {exc}", file=sys.stderr)
+            return 2
+        parts = urlsplit(args.target)
+        for proof in earlier:
+            same = proof.origin == (parts.scheme, parts.netloc)
+            (replayed if args.retest or same else kept).append(proof)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     try:
@@ -442,7 +462,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
 
     browser = build_browser(enabled=not args.no_browser)
 
-    result = run_scan(args.target, roe, out_dir, provider, browser)
+    result = run_scan(args.target, roe, out_dir, provider, browser, retest=replayed, keep=kept)
 
     if not result.authorized:
         print(f"REFUSED: {result.reason}", file=sys.stderr)
@@ -488,6 +508,10 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             f"  accounts logged in: {result.accounts_logged_in}"
             f"  sessions refreshed: {result.session_refreshes}"
         )
+    if result.retests:
+        _print_retests(result.retests)
+    if kept:
+        print(f"  earlier findings on other targets, not re-tested: {len(kept)}")
     print(f"  proven findings: {sum(1 for f in result.findings if f.is_reportable)}")
     print(f"  highest proven severity: {result.highest_severity}")
     if not result.exploitation:
@@ -511,6 +535,55 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         code = 4
     _print_tip(Path.cwd(), out_dir.resolve().parent)
     return code
+
+
+def _print_retests(results: list[Retest]) -> None:
+    print(f"  findings of earlier runs: {len(results)}")
+    for r in results:
+        print(f"    [{r.verdict}] {r.proof.title} ({r.proof.target})")
+
+
+def _cmd_retest(args: argparse.Namespace) -> int:
+    """Replay the saved proofs and nothing else: is each finding fixed?"""
+    try:
+        roe = RulesOfEngagement.load(args.roe)
+    except (OSError, ValueError) as exc:
+        print(f"invalid rules of engagement: {exc}", file=sys.stderr)
+        return 2
+    path = Path(args.proofs)
+    try:
+        proofs = load_proofs(path)
+    except ProofError as exc:
+        print(f"invalid proof file: {exc}", file=sys.stderr)
+        return 2
+    if not proofs:
+        print("No proven findings to re-test.")
+        return 0
+    if not any(roe.scope.is_authorized(p.target) for p in proofs):
+        print("REFUSED: every finding is outside the authorized scope", file=sys.stderr)
+        return 3
+
+    out_dir = Path(args.out_dir) if args.out_dir else path.parent
+    out_dir.mkdir(parents=True, exist_ok=True)
+    run = run_retest(
+        proofs, roe, out_dir / "audit.jsonl", build_browser(enabled=not args.no_browser)
+    )
+    (out_dir / "retest.md").write_text(retest_markdown(run), encoding="utf-8")
+    # Keep the results, so that a later run can say "came back".
+    save_proofs(path, update_proofs(proofs, run.findings, run.fixed))
+
+    _print_retests(run.results)
+    print(f"  report: {out_dir / 'retest.md'}")
+    for left in run.restore_by_hand:
+        print(f"WARNING: not restored, check it now: {left}", file=sys.stderr)
+    for err in run.errors:
+        print(f"error: {err}", file=sys.stderr)
+    gate = Severity(args.fail_on)
+    top = max_severity(run.findings)
+    if top is not None and top.rank >= gate.rank:
+        print(f"severity gate: {top.value} >= {gate.value}", file=sys.stderr)
+        return 1
+    return 4 if run.errors else 0
 
 
 def _cmd_serve(args: argparse.Namespace) -> int:
@@ -631,7 +704,31 @@ def build_parser() -> argparse.ArgumentParser:
         choices=[s.value for s in Severity],
         help="exit non-zero if a proven finding reaches this severity",
     )
+    p_scan.add_argument(
+        "--retest",
+        default=None,
+        metavar="FILE",
+        help="proofs.json of an earlier scan whose findings to check again "
+        "(default: the one in --out-dir, if any)",
+    )
     p_scan.set_defaults(func=_cmd_scan)
+
+    p_retest = sub.add_parser("retest", help="replay saved proofs: is each finding fixed?")
+    p_retest.add_argument(
+        "--proofs", default="paratz-out/proofs.json", help="proofs.json written by a scan"
+    )
+    p_retest.add_argument("--roe", default="paratz.roe.json", help="rules of engagement file")
+    p_retest.add_argument(
+        "--out-dir", default=None, help="where to write retest.md (default: next to the proofs)"
+    )
+    p_retest.add_argument("--no-browser", action="store_true", help="do not re-test XSS")
+    p_retest.add_argument(
+        "--fail-on",
+        default="high",
+        choices=[s.value for s in Severity],
+        help="exit non-zero if a finding of this severity is still there",
+    )
+    p_retest.set_defaults(func=_cmd_retest)
 
     p_serve = sub.add_parser("serve", help="start the local read-only web UI")
     p_serve.add_argument(

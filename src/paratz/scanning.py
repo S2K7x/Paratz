@@ -16,7 +16,9 @@ from .coordinator import Coordinator, RunResult
 from .discovery import CrawlResult
 from .http import HttpClient
 from .llm import LLMProvider
+from .proofs import PROOFS_FILE, Proof, save_proofs, update_proofs
 from .report import to_markdown
+from .retest import REPAIRED
 from .roe import RulesOfEngagement
 from .sarif import to_sarif
 
@@ -31,12 +33,16 @@ def run_scan(
     stop: threading.Event | None = None,
     approved: set[str] | None = None,
     discovery: CrawlResult | None = None,
+    retest: list[Proof] | None = None,
+    keep: list[Proof] | None = None,
 ) -> RunResult:
-    """Scan ``target`` and write audit.jsonl, report.md and findings.sarif.
+    """Scan ``target``; write audit.jsonl, report.md, findings.sarif and proofs.json.
 
     Setting ``stop`` ends the scan early; the outputs are still written.
     ``approved`` limits the scan to the reviewed plan's test ids (plan.py);
     ``discovery`` is the reviewed discovery crawl whose approved inputs it tests.
+    ``retest`` are proofs of earlier runs to replay, ``keep`` proofs to carry over
+    into the new proofs.json without replaying them.
     """
     out_dir.mkdir(parents=True, exist_ok=True)
     coordinator = Coordinator(
@@ -48,10 +54,16 @@ def run_scan(
         stop=stop,
         approved=approved,
         discovery=discovery,
+        retest=retest,
     )
     result = coordinator.scan(target)
     (out_dir / "report.md").write_text(to_markdown(result), encoding="utf-8")
     (out_dir / "findings.sarif").write_text(
         json.dumps(to_sarif(result.findings), indent=2), encoding="utf-8"
     )
+    # A refused scan knows nothing new about earlier findings.
+    if result.authorized:
+        fixed = {r.proof.signature for r in result.retests if r.verdict == REPAIRED}
+        earlier = [*(retest or []), *(keep or [])]
+        save_proofs(out_dir / PROOFS_FILE, update_proofs(earlier, result.findings, fixed))
     return result

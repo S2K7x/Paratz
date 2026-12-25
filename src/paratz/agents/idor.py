@@ -10,6 +10,7 @@ the unauthorized cross-account read, so it is born EXPLOITED or not at all.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 from ..findings import Finding, Severity, Status
 from ..http import RequestSpec
@@ -68,6 +69,28 @@ def _signature(probe: IdorProbe) -> str:
     if probe.location == "graphql":
         return f"idor:{probe.url}:graphql:{probe.param}"
     return f"idor:{probe.url}:{probe.param}"
+
+
+def _replay(probe: IdorProbe) -> dict[str, Any]:
+    """How to repeat this probe. Says only *that* a private text is needed."""
+    who = {
+        "url": probe.url,
+        "param": probe.param,
+        "attacker": probe.attacker.name,
+        "victim": probe.victim.name,
+        "victim_value": probe.victim_value,
+        "attacker_value": probe.attacker_value,
+    }
+    if probe.location == "graphql":
+        return {"kind": "graphql-object", **who}
+    return {
+        "kind": "idor",
+        **who,
+        "location": probe.location,
+        "segment_index": probe.segment_index,
+        "siblings": dict(probe.siblings),
+        "private": probe.private_text is not None,
+    }
 
 
 class IdorAgent(Agent):
@@ -170,5 +193,6 @@ class IdorAgent(Agent):
             # location is folded in so a path-segment, body-field, JSON-field
             # and query-parameter IDOR on the same URL stay distinct findings.
             signature=_signature(probe),
+            replay=[_replay(probe)],
         )
         return [finding]

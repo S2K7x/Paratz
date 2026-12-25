@@ -58,7 +58,10 @@ class XssAgent(Agent):
     def run(self, ctx: AgentContext, target: str) -> dict:
         raise NotImplementedError("XssAgent.run_point is the entry point; see Coordinator")
 
-    def run_point(self, ctx: AgentContext, point: XssPoint) -> list[Finding]:
+    def run_point(
+        self, ctx: AgentContext, point: XssPoint, contexts: list[XssContext] | None = None
+    ) -> list[Finding]:
+        """``contexts`` (a re-test) replaces the defaults and the model's ideas."""
         if ctx.browser is None:
             raise ValueError("XssAgent requires a browser probe in its context")
 
@@ -75,8 +78,8 @@ class XssAgent(Agent):
             )
             return []
 
-        contexts = default_contexts()
-        extra = self._model_contexts(ctx, point)
+        extra = self._model_contexts(ctx, point) if contexts is None else []
+        contexts = list(contexts or default_contexts())
         seen = {c.name for c in contexts}
         for c in extra:
             if c.name not in seen:
@@ -145,6 +148,18 @@ class XssAgent(Agent):
             # The location is folded in so a path-segment, a POST-body and a
             # query-parameter XSS on the same URL stay distinct findings.
             signature=_signature(point),
+            replay=[
+                {
+                    "kind": "xss",
+                    "url": point.url,
+                    "param": point.param,
+                    "value": point.value,
+                    "location": point.location,
+                    "segment_index": point.segment_index,
+                    "siblings": dict(point.siblings),
+                    **result.replay,
+                }
+            ],
         )
         return [finding]
 

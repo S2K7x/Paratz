@@ -20,7 +20,7 @@ import json
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import parse_qsl, unquote_plus, urlencode, urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from .access import (
     AccessCell,
@@ -45,8 +45,8 @@ from .agents.xss import XssAgent, XssPoint
 from .audit import AuditLog
 from .browser.base import BrowserProbe
 from .browser.noop import NoopBrowserProbe
-from .consensus import ConsensusPolicy, dedup, run_with_consensus
-from .discovery import STATE_CHANGING, Crawler, CrawlResult
+from .consensus import ConsensusPolicy, dedup, run_with_consensus, signature_of
+from .discovery import Crawler, CrawlResult, may_change_state
 from .findings import Finding, max_severity
 from .graphql import import_graphql
 from .graphql_plan import PROVEN as GRAPHQL_PROVEN
@@ -57,10 +57,12 @@ from .llm.base import LLMProvider, Message, Role
 from .llm.stub import StubProvider
 from .massassign import PROVEN, REFUSED, MassCell, mass_plan, mass_test_id
 from .openapi import SpecError, import_spec
+from .proofs import FIXED, Proof
+from .retest import BACK, REPAIRED, STILL, UNDECIDED, Retest, Retester, changes_data, error_of
 from .roe import AccessRule, Account, RulesOfEngagement
 from .sandbox.base import Sandbox
 from .sandbox.noop import NoopSandbox
-from .sessions import SessionManager, SessionRefreshingHttpClient
+from .sessions import SessionManager, open_sessions
 
 
 @dataclass
@@ -108,6 +110,8 @@ class RunResult:
     mass_cells: list[MassCell] = field(default_factory=list)
     mass_notes: list[str] = field(default_factory=list)
     restore_by_hand: list[str] = field(default_factory=list)
+    # Re-test (v0.6): what became of the findings of earlier runs.
+    retests: list[Retest] = field(default_factory=list)
     xss_points_tested: int = 0
     # Of which a field of a discovered POST form, submitted by the browser
     # (v0.4). Counted within xss_points_tested too; broken out for the report.
@@ -238,13 +242,7 @@ def idor_probes(
 # discovered link like ``/item/1/delete`` or ``/logout?next=/``, or a form posting
 # to ``/orders/cancel``, is reported as not tested instead of being requested.
 def _may_change_state(point: InjectionPoint) -> bool:
-    parts = urlsplit(point.url)
-    # A form can carry the action in a value: ``action=delete``.
-    others = [point.value, *(text for pair in point.siblings.items() for text in pair)]
-    return any(
-        STATE_CHANGING.search(unquote_plus(str(text)))
-        for text in (parts.path, parts.query, point.param, *others)
-    )
+    return may_change_state(point.url, point.param, point.value, point.siblings)
 
 
 def query_idor_probes(
@@ -608,6 +606,7 @@ class Coordinator:
         stop: threading.Event | None = None,
         approved: set[str] | None = None,
         discovery: CrawlResult | None = None,
+        retest: list[Proof] | None = None,
     ):
         self.roe = roe
         # The crawl the user reviewed with the plan (``plan.discover_for_plan``).
@@ -615,6 +614,9 @@ class Coordinator:
         # only the approved inputs of this crawl, so nothing runs that the user
         # did not see. Ignored without a plan (the CLI crawls as before).
         self.discovery = discovery
+        # Proofs of earlier runs to replay after the scan's own tests. Ignored
+        # under a reviewed plan, which does not list them.
+        self.retest = list(retest or []) if approved is None else []
         # Set from another thread to stop the scan between two workers (the
         # request in flight finishes; nothing new is sent after it).
         self.stop = stop
@@ -779,19 +781,11 @@ class Coordinator:
         if self.approved is not None:
             accounts = [a for a in accounts if a.login is None or approved(login_test_id(a.name))]
         sessions: SessionManager | None = None
-        if exploitation and any(a.login is not None for a in accounts) and not stopped():
-            scripted = sum(1 for a in accounts if a.login is not None)
-            sessions = SessionManager(self.http, self.roe.scope.is_authorized, self.audit)
-            accounts, login_errors = sessions.login_all(accounts)
-            errors.extend(login_errors)
-            ctx.http = SessionRefreshingHttpClient(self.http, sessions)
-            self.audit.record(
-                "sessions",
-                scripted=scripted,
-                logged_in=sessions.logged_in,
-                failed=len(login_errors),
-                usable_accounts=len(accounts),
+        if exploitation and not stopped():
+            accounts, ctx.http, sessions, login_errors = open_sessions(
+                accounts, self.http, self.roe.scope.is_authorized, self.audit
             )
+            errors.extend(login_errors)
 
         def guarded(
             detect, stage: str, url: str, param: str, policy: ConsensusPolicy | None = None
@@ -1167,6 +1161,29 @@ class Coordinator:
 
             findings.extend(guarded(detect_xss, "xss", xp.url, xp.param))
 
+        # Re-test: findings of earlier runs that this scan did not prove again are
+        # replayed, so that "not found" is never taken for "fixed". Accounts left
+        # with a changed value: with a role it should not have, an account may be
+        # allowed to set other fields, which would prove nothing.
+        altered: set[str] = set()
+        retester = Retester(ctx, accounts, sessions, crawl, altered)
+        retests: list[Retest] = []
+
+        def replay(proofs: list[Proof]) -> None:
+            for proof in proofs if exploitation else []:
+                if proof.signature in {signature_of(f) for f in findings}:
+                    result = retester.record(proof, BACK if proof.status == FIXED else STILL)
+                elif stopped():
+                    result = retester.record(proof, UNDECIDED, "the scan was stopped")
+                else:
+                    result, found = retester.run(proof)
+                    findings.extend(found)
+                retests.append(result)
+                if result.verdict == UNDECIDED:
+                    errors.append(error_of(result))
+
+        replay([p for p in self.retest if not changes_data(p)])
+
         # Mass assignment: the only stage that changes data, so it needs both an
         # entry in the RoE and ``allow_destructive``. It runs last: a value that
         # could not be put back must not distort the other stages.
@@ -1174,9 +1191,6 @@ class Coordinator:
         mass_probes = [p for p in mass.probes if approved(mass_test_id(p))]
         mass_cells: list[MassCell] = []
         restore_by_hand: list[str] = []
-        # Accounts left with a changed value: with a role it should not have, an
-        # account may be allowed to set other fields, which would prove nothing.
-        altered: set[str] = set()
         self.audit.record(
             "stage", name="mass", planned=len(mass_probes), not_testable=len(mass.notes)
         )
@@ -1220,6 +1234,10 @@ class Coordinator:
             findings.extend(
                 guarded(detect_mass, "mass", mass_probe.url, mass_probe.field, ConsensusPolicy())
             )
+
+        replay([p for p in self.retest if changes_data(p)])
+        restore_by_hand += retester.restore_by_hand
+        errors += [f"NOT RESTORED: {left}" for left in retester.restore_by_hand]
 
         if hasattr(self.browser, "close"):
             self.browser.close()
@@ -1278,6 +1296,8 @@ class Coordinator:
             graphql_probes=len(graphql_cells) if exploitation else 0,
             mass_probes=len(mass_cells) if exploitation else 0,
             not_restored=len(restore_by_hand),
+            retested=len(retests),
+            retest_fixed=sum(1 for r in retests if r.verdict == REPAIRED),
             xss_points=tested[2],
             xss_body_points=xss_body_tested,
             accounts_logged_in=logged_in,
@@ -1312,6 +1332,7 @@ class Coordinator:
             mass_cells=mass_cells if exploitation else [],
             mass_notes=mass.notes if exploitation else [],
             restore_by_hand=restore_by_hand,
+            retests=retests,
             xss_points_tested=tested[2],
             xss_body_points_tested=xss_body_tested,
             crawled_pages=crawled_pages,

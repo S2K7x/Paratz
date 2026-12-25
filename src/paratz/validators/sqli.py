@@ -52,6 +52,10 @@ class _Context:
     name: str
     true_payload: str
     false_payload: str
+    # The shape the payloads were built from. A saved proof keeps the shape, not
+    # the payload, so a saved file cannot bring its own SQL.
+    boundary: str = ""
+    terminator: str = ""
 
 
 # The model-guided step may only pick a context SHAPE from these whitelists.
@@ -65,7 +69,7 @@ def _contexts(value: str) -> list[_Context]:
     """The deterministic default contexts, tried when nothing else is supplied."""
     return [
         _Context("numeric", f"{value} AND 1=1", f"{value} AND 1=2"),
-        _Context("string", f"{value}' AND '1'='1", f"{value}' AND '1'='2"),
+        _Context("string", f"{value}' AND '1'='1", f"{value}' AND '1'='2", "'"),
     ]
 
 
@@ -94,7 +98,7 @@ def build_context(value: str, boundary: str, terminator: str, name: str = "") ->
         return None
 
     label = name.strip() or f"{boundary or 'numeric'} {terminator}".strip()
-    return _Context(label, true, false)
+    return _Context(label, true, false, boundary, terminator)
 
 
 def _same(a: HttpResponse, b: HttpResponse) -> bool:
@@ -187,6 +191,11 @@ class SqliValidator(Validator):
                     f"changed it, reproducibly.{corroborating}"
                 ),
                 evidence=evidence,
+                replay={
+                    "boundary": ctx.boundary,
+                    "terminator": ctx.terminator,
+                    "status": baseline.status,
+                },
             )
 
         return ValidationResult(

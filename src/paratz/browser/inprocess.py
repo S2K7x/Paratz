@@ -170,4 +170,5 @@ class InProcessBrowserProbe(BrowserProbe):
             executed=detector.executed,
             marker=marker,
             detail=f"HTTP {resp.status}, {len(resp.body)} bytes",
+            loaded=True,
         )

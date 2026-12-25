@@ -11,6 +11,7 @@ from dataclasses import dataclass, field, replace
 
 from ..findings import Finding, Severity, Status
 from ..graphql import GraphqlSpec, Route, Tree, path_tree, paths_with, without
+from ..http import HttpClient
 from ..roe import ANONYMOUS, Account
 from ..validators.graphql import GraphqlFieldValidator
 from .base import Agent, AgentContext
@@ -75,11 +76,24 @@ class GraphqlObjectAgent(IdorAgent):
     def run_probe(self, ctx: AgentContext, probe: GraphqlObjectProbe) -> list[Finding]:
         if not _may_run(self, ctx, probe.url, probe.param):
             return []
+        found_paths = self.private_paths(ctx.http, probe)
+        if not found_paths:
+            self.inconclusive = f"'{probe.victim.name}' did not get its 'private_text' back"
+            return []
+        for narrowed in found_paths:
+            found = super().run_probe(ctx, narrowed)
+            if found:
+                return found
+        return []
+
+    @staticmethod
+    def private_paths(http: HttpClient, probe: GraphqlObjectProbe) -> list[GraphqlObjectProbe]:
+        """``probe``, once per field in which the victim sees its own private text."""
         spec, text = probe.spec(), probe.private_text or ""
         tree = spec.tree
         paths: list[tuple[str, ...]] = []
         for _ in range(MAX_RETRIES):
-            own = replace(spec, tree=tree).read(ctx.http, probe.victim_value, probe.victim.headers)
+            own = replace(spec, tree=tree).read(http, probe.victim_value, probe.victim.headers)
             paths = paths_with(own.value, tree, text) if text else []
             # One refused non-null field empties the whole object: ask without it.
             smaller: Tree | None = tree
@@ -88,15 +102,10 @@ class GraphqlObjectAgent(IdorAgent):
             if paths or not smaller or smaller == tree:
                 break
             tree = smaller
-        if not paths:
-            self.inconclusive = f"'{probe.victim.name}' did not get its 'private_text' back"
-            return []
-        for path in paths[:MAX_PRIVATE_FIELDS]:
-            narrowed = replace(probe, query=replace(spec, tree=path_tree(path)))
-            found = super().run_probe(ctx, narrowed)
-            if found:
-                return found
-        return []
+        return [
+            replace(probe, query=replace(spec, tree=path_tree(path)))
+            for path in paths[:MAX_PRIVATE_FIELDS]
+        ]
 
 
 class GraphqlFieldAgent(Agent):
@@ -182,4 +191,14 @@ class GraphqlFieldAgent(Agent):
             evidence=result.evidence,
             # One missing check, whichever role it lets through.
             signature=f"graphql:{probe.url}:{probe.name}",
+            replay=[
+                {
+                    "kind": "graphql-field",
+                    "url": probe.url,
+                    "field": probe.name,
+                    "role": role,
+                    "operation": route.spec.param,
+                    "path": list(route.parent),
+                }
+            ],
         )

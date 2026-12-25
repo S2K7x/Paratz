@@ -35,6 +35,7 @@ class MassAssignmentAgent(Agent):
         # What the experiment established, for the report.
         self.inconclusive = ""
         self.also_changed: tuple[str, ...] = ()
+        self.write_status = 0  # the reply to the write
         # Set when the original value could not be put back: what to do by hand.
         self.restore_by_hand = ""
 
@@ -95,6 +96,7 @@ class MassAssignmentAgent(Agent):
                     **who,
                 )
         self.inconclusive = result.inconclusive
+        self.write_status = validator.write_status
         ctx.audit.record(
             "validate",
             vuln_class=validator.vuln_class,
@@ -128,5 +130,13 @@ class MassAssignmentAgent(Agent):
                 ),
                 evidence=result.evidence,
                 signature=f"mass:{probe.url}:{probe.field}",
+                replay=[
+                    {
+                        "kind": "mass",
+                        "url": probe.url,
+                        "field": probe.field,
+                        "account": probe.account.name,
+                    }
+                ],
             )
         ]

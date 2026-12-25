@@ -81,6 +81,18 @@ class TestScanStep(unittest.TestCase):
         self.assertIn("Passed", summary)
         self.assertIn("XSS was not tested", summary)
 
+    def test_an_earlier_finding_is_checked_again(self):
+        outputs, _, _ = self.step()
+        saved = self.dir / "saved.json"
+        Path(outputs["proofs"]).rename(saved)
+        again, _, _ = self.step(target="http://localhost/safe?id=1", INPUT_RETEST=str(saved))
+        self.assertEqual((again["exit-code"], again["proven"], again["upload"]), ("1", "1", "true"))
+        # Neither proven nor fixed: an upload would close its alert.
+        app = self.app
+        self.app = lambda m, path, *a: (404, "") if path == "/item" else app(m, path, *a)
+        gone, _, _ = self.step(target="http://localhost/safe?id=1", INPUT_RETEST=str(saved))
+        self.assertEqual((gone["exit-code"], gone["upload"]), ("4", "false"))
+
     def test_gate_input_is_used(self):
         outputs, _, _ = self.step(INPUT_FAIL_ON="critical")
         self.assertEqual((outputs["exit-code"], outputs["proven"]), ("0", "1"))

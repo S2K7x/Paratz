@@ -306,6 +306,32 @@ class SessionManager:
         return True
 
 
+def open_sessions(
+    accounts: list[Account],
+    http: HttpClient,
+    scope_check: Callable[[str], bool],
+    audit: AuditLog,
+) -> tuple[list[Account], HttpClient, SessionManager | None, list[str]]:
+    """Log in the accounts that need it.
+
+    Returns the usable accounts, the client to use for them, the sessions
+    (``None`` when no account has a ``login``) and the errors.
+    """
+    scripted = sum(1 for a in accounts if a.login is not None)
+    if not scripted:
+        return accounts, http, None, []
+    sessions = SessionManager(http, scope_check, audit)
+    usable, errors = sessions.login_all(accounts)
+    audit.record(
+        "sessions",
+        scripted=scripted,
+        logged_in=sessions.logged_in,
+        failed=len(errors),
+        usable_accounts=len(usable),
+    )
+    return usable, SessionRefreshingHttpClient(http, sessions), sessions, errors
+
+
 class SessionRefreshingHttpClient(HttpClient):
     """An ``HttpClient`` that keeps the logged-in accounts' sessions alive."""
 

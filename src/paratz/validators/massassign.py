@@ -62,6 +62,7 @@ class MassAssignmentValidator:
 
     # What happened to the data, for the audit log and the report.
     written: bool = False
+    write_status: int = 0
     not_restored: bool = False
     # Other fields that differ from before once the field was put back
     # (an ``updated_at``, or a side effect of the write).
@@ -106,6 +107,7 @@ class MassAssignmentValidator:
         unchanged = False
         try:
             reply = http.request("PATCH", url, headers=headers, json_body={field: probe})
+            self.write_status = reply.status
             after = read()
             unchanged = after is not None and field in after and same_value(after[field], original)
         finally:

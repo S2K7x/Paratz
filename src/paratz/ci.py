@@ -29,6 +29,7 @@ from pathlib import Path
 
 from .cli import main as cli_main
 from .findings import Severity
+from .proofs import PROOFS_FILE
 from .web.runs import RunSummary, runs_in_directory
 
 DEFAULT_ROE = "paratz.roe.json"
@@ -61,6 +62,8 @@ def scan_args(env: Mapping[str, str], out_dir: Path) -> list[str]:
         f"--out-dir={out_dir}",
         "--no-browser",
     ]
+    if _get(env, "RETEST"):
+        args.append(f"--retest={_get(env, 'RETEST')}")
     specs = (line.strip() for line in _get(env, "OPENAPI").splitlines())
     return args + [f"--openapi={spec}" for spec in specs if spec]
 
@@ -146,6 +149,7 @@ def main(env: Mapping[str, str] | None = None) -> int:
         "upload": str(upload).lower(),
         "report": out_dir / "report.md" if scanned else "",
         "sarif": out_dir / "findings.sarif" if scanned else "",
+        "proofs": out_dir / PROOFS_FILE if scanned else "",
     }
     for name, value in outputs.items():
         # The delimiter form: a line break in a path cannot add an output.

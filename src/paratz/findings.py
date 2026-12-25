@@ -66,6 +66,9 @@ class Finding:
     # How many independent detections this finding represents after dedup /
     # consensus (1 = a single detection).
     occurrences: int = 1
+    # How to run the proof again: one plain dict per experiment (see
+    # ``proofs.py``). Names accounts, never their sessions or private texts.
+    replay: list[dict[str, Any]] = field(default_factory=list)
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
 
     @property

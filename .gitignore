@@ -13,6 +13,8 @@ venv/
 paratz-out/
 *.sarif
 audit.jsonl
+proofs.json
+retest.md
 paratz.roe.json
 paratz.models.json
 

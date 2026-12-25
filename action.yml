@@ -13,6 +13,11 @@ inputs:
   openapi:
     description: Local OpenAPI 3.x / Swagger 2.0 JSON files to test, one per line.
     default: ""
+  retest:
+    description: >-
+      proofs.json of an earlier scan. Its findings are checked again: fixed, still
+      there, or not concluded (which makes the scan incomplete).
+    default: ""
   fail-on:
     description: Fail when a proven finding reaches this severity (info, low, medium, high, critical).
     default: high
@@ -41,6 +46,9 @@ outputs:
   sarif:
     description: Path of the SARIF file (empty when nothing was scanned).
     value: ${{ steps.scan.outputs.sarif }}
+  proofs:
+    description: Path of proofs.json, for the 'retest' input of a later run (empty when nothing was scanned).
+    value: ${{ steps.scan.outputs.proofs }}
 
 runs:
   using: composite
@@ -61,6 +69,7 @@ runs:
         INPUT_TARGET: ${{ inputs.target }}
         INPUT_ROE: ${{ inputs.roe }}
         INPUT_OPENAPI: ${{ inputs.openapi }}
+        INPUT_RETEST: ${{ inputs.retest }}
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
         INPUT_OUT_DIR: ${{ inputs.out-dir || format('{0}/paratz-{1}', runner.temp, github.action) }}
       run: PYTHONPATH="$GITHUB_ACTION_PATH/src" "$PARATZ_PYTHON" -P -m paratz.ci

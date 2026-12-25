@@ -190,6 +190,7 @@ class PlaywrightBrowserProbe(BrowserProbe):
                 executed=executed,
                 marker=marker,
                 detail="marker fired in headless Chromium" if executed else "marker did not fire",
+                loaded=True,
             )
         except Exception as exc:  # noqa: BLE001  # pragma: no cover
             return BrowserResult(executed=False, marker=marker, detail=f"browser error: {exc}")

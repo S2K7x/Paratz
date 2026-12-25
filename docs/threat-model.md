@@ -22,6 +22,7 @@ Paratz looks for in targets.)
 | T7 | Runaway cost / infinite loops | Per-run budgets, rate limits, hard tool-call limits (PentAGI-style), kill switch. *(RoE carries rate limit; enforcement later)* |
 | T8 | Weakened safety controls by a fork/contributor | Controls documented as invariants; CODEOWNERS/review on safety modules; tests assert deny-by-default. **(scope tests: done)** |
 | T9 | A CI job is hijacked or leaks (target text read as a workflow command, an input pasted into a script, a module planted in the checkout, flaws shown in a public log) | Workflow commands are off while the scan prints; inputs travel as environment variables; the checkout is not on the import path; the summary has counts only and the report is never uploaded. **(done)** Who may edit the workflow and the RoE is up to the repository's review rules. |
+| T10 | A saved proof file is tampered with or leaked | It cannot widen anything: scope, impact level, `allow_destructive`, accounts and owned object ids come from the RoE at replay time; payloads are rebuilt from a whitelisted shape; the file has no session, password or private text. **(done)** It can still name any in-scope URL and form values, and it says where the target is vulnerable: keep it private and replay only files you trust. |
 
 ## Invariants (must always hold)
 - No target is touched unless it passes the in-code scope check.

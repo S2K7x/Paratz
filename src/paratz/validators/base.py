@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import abc
 from dataclasses import dataclass, field
+from typing import Any
 
 from ..findings import Evidence
 from ..http import HttpClient
@@ -24,6 +25,8 @@ class ValidationResult:
     # Set when the experiment could not decide either way (as opposed to the
     # target refusing the attack): why. Never a finding.
     inconclusive: str = ""
+    # What a later run needs to repeat exactly this experiment (see proofs.py).
+    replay: dict[str, Any] = field(default_factory=dict)
 
 
 class Validator(abc.ABC):

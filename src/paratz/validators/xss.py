@@ -17,7 +17,7 @@ from __future__ import annotations
 import secrets
 from dataclasses import dataclass
 
-from ..browser.base import BrowserProbe
+from ..browser.base import BrowserProbe, BrowserResult
 from ..findings import Evidence
 from ..http import RequestSpec
 from .base import ValidationResult
@@ -63,6 +63,18 @@ def _nonce() -> str:
     return "pz" + secrets.token_hex(8)
 
 
+def load_payload(
+    browser: BrowserProbe, spec: RequestSpec, ctx: XssContext, headers: dict[str, str] | None = None
+) -> tuple[str, str, BrowserResult]:
+    """Load one payload with a fresh marker: ``(marker, payload, what happened)``."""
+    nonce = _nonce()
+    payload = ctx.template.replace(MARK, nonce)
+    if spec.location == "form":
+        return nonce, payload, browser.submit(spec.url, spec.body(payload), headers, nonce)
+    load_url, load_params = spec.browser_target(payload)
+    return nonce, payload, browser.execute(load_url, load_params, headers, nonce)
+
+
 class XssValidator:
     """Proves (or refutes) reflected XSS by in-browser execution.
 
@@ -98,23 +110,13 @@ class XssValidator:
         if spec.location == "json":
             raise ValueError("a JSON body is not rendered by a browser; not an XSS point")
 
-        def load(payload: str, nonce: str):
-            if spec.location == "form":
-                return browser.submit(spec.url, spec.body(payload), headers, nonce)
-            load_url, load_params = spec.browser_target(payload)
-            return browser.execute(load_url, load_params, headers, nonce)
-
         for ctx in contexts or default_contexts():
-            nonce = _nonce()
-            payload = ctx.template.replace(MARK, nonce)
-            first = load(payload, nonce)
+            nonce, payload, first = load_payload(browser, spec, ctx, headers)
             if not first.executed:
                 continue
 
             # Reproduce with a fresh nonce: a real XSS fires again.
-            nonce2 = _nonce()
-            payload2 = ctx.template.replace(MARK, nonce2)
-            second = load(payload2, nonce2)
+            nonce2, payload2, second = load_payload(browser, spec, ctx, headers)
             if not second.executed:
                 continue
 
@@ -143,6 +145,7 @@ class XssValidator:
                     f"reflection."
                 ),
                 evidence=evidence,
+                replay={"context": ctx.name},
             )
 
         return ValidationResult(

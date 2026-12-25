@@ -46,11 +46,11 @@ from __future__ import annotations
 import json
 import re
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from typing import Any
-from urllib.parse import parse_qsl, urldefrag, urlencode, urljoin, urlsplit
+from urllib.parse import parse_qsl, unquote_plus, urldefrag, urlencode, urljoin, urlsplit
 
 from .audit import AuditLog
 from .browser.base import BrowserProbe, CapturedRequest
@@ -64,6 +64,20 @@ STATE_CHANGING = re.compile(
     r"|log[-_ ]?(?:out|off)|sign[-_ ]?(?:out|off)",
     re.IGNORECASE,
 )
+
+
+def may_change_state(url: str, param: str, value: str, siblings: Mapping[str, Any]) -> bool:
+    """Does the request's name suggest that it changes data or logs out?
+
+    A form can carry the action in a value: ``action=delete``.
+    """
+    parts = urlsplit(url)
+    others = [value, *(text for pair in siblings.items() for text in pair)]
+    return any(
+        STATE_CHANGING.search(unquote_plus(str(text)))
+        for text in (parts.path, parts.query, param, *others)
+    )
+
 
 # A scope check: True when a full URL is inside the authorized target.
 Authorize = Callable[[str], bool]

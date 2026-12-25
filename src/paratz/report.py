@@ -4,11 +4,38 @@ from __future__ import annotations
 
 from . import __version__
 from .coordinator import RunResult
+from .retest import Retest, RetestRun
 
 
 def _cell(text: str) -> str:
     """``text`` as one Markdown table cell."""
     return text.replace("|", "\\|").replace("\n", " ")
+
+
+def _retest_lines(results: list[Retest]) -> list[str]:
+    return [
+        (
+            "*Fixed*: the attack is refused and a control shows that the legitimate request "
+            "still works. *Not concluded* is neither: check it by hand."
+        ),
+        "",
+        "| Finding | Target | Result |",
+        "|---|---|---|",
+        *[
+            f"| {_cell(r.proof.title)} | `{_cell(r.proof.target)}` | "
+            f"{_cell(r.verdict + (f': {r.detail}' if r.detail else ''))} |"
+            for r in results
+        ],
+        "",
+    ]
+
+
+def retest_markdown(run: RetestRun) -> str:
+    """The report of ``paratz retest``."""
+    lines = ["# Paratz re-test report", "", f"- Tool version: {__version__}", ""]
+    if run.restore_by_hand:
+        lines += ["## Restore by hand", "", *[f"- {r}" for r in run.restore_by_hand], ""]
+    return "\n".join([*lines, *_retest_lines(run.results)])
 
 
 def to_markdown(result: RunResult) -> str:
@@ -171,6 +198,8 @@ def to_markdown(result: RunResult) -> str:
             *[f"- {r}" for r in result.restore_by_hand],
             "",
         ]
+    if result.retests:
+        lines += ["## Findings of earlier runs", "", *_retest_lines(result.retests)]
     if result.mass_cells or result.mass_notes:
         lines += ["## Mass assignment", ""]
         if result.mass_cells:

@@ -102,7 +102,10 @@ class SqliAgent(Agent):
                 break
         return contexts
 
-    def run_point(self, ctx: AgentContext, point: InjectionPoint) -> list[Finding]:
+    def run_point(
+        self, ctx: AgentContext, point: InjectionPoint, contexts: list[_Context] | None = None
+    ) -> list[Finding]:
+        """``contexts`` (a re-test) replaces the defaults and the model's ideas."""
         if ctx.http is None:
             raise ValueError("SqliAgent requires an HTTP client in its context")
 
@@ -123,8 +126,8 @@ class SqliAgent(Agent):
 
         # Defaults always run first (deterministic, offline-safe); the model may
         # append prioritized extra contexts, each still a boolean differential.
-        contexts = _contexts(point.value)
-        extra = self._model_contexts(ctx, point)
+        extra = self._model_contexts(ctx, point) if contexts is None else []
+        contexts = list(contexts or _contexts(point.value))
         seen = {(c.true_payload, c.false_payload) for c in contexts}
         for c in extra:
             if (c.true_payload, c.false_payload) not in seen:
@@ -196,6 +199,18 @@ class SqliAgent(Agent):
             ),
             evidence=result.evidence,
             signature=signature,
+            replay=[
+                {
+                    "kind": "sqli",
+                    "url": point.url,
+                    "param": point.param,
+                    "value": point.value,
+                    "location": point.location,
+                    "segment_index": point.segment_index,
+                    "siblings": dict(point.siblings),
+                    **result.replay,
+                }
+            ],
         )
         return [finding]
 

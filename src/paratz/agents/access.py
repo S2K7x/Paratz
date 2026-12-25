@@ -130,5 +130,6 @@ class AccessAgent(Agent):
                 remediation=fix,
                 evidence=result.evidence,
                 signature=f"access:{probe.url}:{role}",
+                replay=[{"kind": "access", "url": probe.url, "role": role}],
             )
         ]

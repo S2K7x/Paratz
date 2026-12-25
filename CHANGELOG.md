@@ -6,7 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-25
+
+Phase 6 **v0.6 — CI and re-test**: the GitHub Action with a severity gate, and
+replaying a proof to show that a finding is fixed.
+
 ### Added
+- **Fix re-test (v0.6 slice 2)**. A scan writes `proofs.json`, and `paratz retest`
+  replays it: *still there*, *came back*, *fixed* or *not concluded*. *Fixed* needs
+  a control that shows the legitimate request still works, so a dead session, a
+  removed page, a firewall or an outage is *not concluded*. Later scans into the
+  same folder, or with `--retest FILE`, check earlier findings again, fixed ones
+  included. An open question makes the scan incomplete (exit code 4). The file
+  holds no sessions, passwords or private texts, and no payloads. The action has a
+  `retest` input and a `proofs` output.
 - **GitHub Action (v0.6 slice 1)**. `uses: S2K7x/Paratz@<ref>` runs `paratz scan`
   on a target in the scope of the checked-in rules of engagement, fails the job at
   the `fail-on` severity, writes a job summary with counts only, and with

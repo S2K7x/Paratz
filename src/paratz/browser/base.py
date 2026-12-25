@@ -37,6 +37,9 @@ class BrowserResult:
     marker: str
     context: str = ""  # which injection context produced it
     detail: str = ""
+    # The page was loaded and checked. Without this, "not executed" may only
+    # mean that there was no browser or no page.
+    loaded: bool = False
 
 
 @dataclass

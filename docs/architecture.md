@@ -97,6 +97,13 @@ Rationale and sources are in `research/03-architecture-and-techniques.md` and
   logic is Python so the suite can test it. The scan step always succeeds, the
   SARIF upload follows, and the last step fails the job. Only a completed scan that
   tested something is uploaded, because code scanning closes unlisted alerts.
+- **Fix re-test** (`proofs.py`, `retest.py`, v0.6): a finding carries `replay`
+  steps, plain data that says how to repeat its experiment. `proofs.json` stores
+  them without sessions, private texts or payloads. `Retester` rebuilds each probe
+  from the current RoE and runs the original worker, so *still there* is proven as
+  usual. *Fixed* needs a positive control per class; otherwise it raises
+  `Undecided`, which the run counts as an error. The coordinator replays only what
+  the scan did not prove itself, and proofs that change data last.
 - **Findings / SARIF / report / audit** (`findings.py`, `sarif.py`,
   `report.py`, `audit.py`).
 

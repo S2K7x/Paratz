@@ -21,8 +21,9 @@ filter or merge findings a deterministic validator already proved.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
+from typing import Any
 
 from .findings import Evidence, Finding, Severity
 
@@ -72,6 +73,15 @@ def _merge_evidence(findings: list[Finding]) -> list[Evidence]:
     return merged
 
 
+def merge_replay(groups: Iterable[list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """The experiments of several findings, each once."""
+    merged: list[dict[str, Any]] = []
+    for step in (s for group in groups for s in group):
+        if step not in merged:
+            merged.append(step)
+    return merged
+
+
 def _merge(findings: list[Finding], *, occurrences: int, confidence: float) -> Finding:
     """One representative finding for a group, keeping the strongest attributes."""
     base = max(findings, key=lambda f: (f.severity.rank, f.confidence))
@@ -81,6 +91,7 @@ def _merge(findings: list[Finding], *, occurrences: int, confidence: float) -> F
         confidence=confidence,
         occurrences=occurrences,
         evidence=_merge_evidence(findings),
+        replay=merge_replay(f.replay for f in findings),
     )
 
 

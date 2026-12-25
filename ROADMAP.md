@@ -23,7 +23,7 @@ Positioning: open-source, local-first, evidence-driven — best at proving
 - v0.5 [done]: API engine — OpenAPI import, N-role authorization matrix (BOLA +
   privilege escalation and missing login, for `GET`), mass assignment (`PATCH`),
   GraphQL (per-object and per-field authorization, queries only).
-- v0.6: SARIF/GitHub Action/severity gate (done); fix re-test by replaying the PoC.
+- v0.6 [done]: SARIF/GitHub Action/severity gate; fix re-test by replaying the proof.
 - v0.7: white-box (source + live reconciliation, Shannon-style).
 - v0.8: advanced auth (TOTP/OTP/SSO), memory across runs.
 - With the first shell tool (any version): Docker sandbox (limits, egress =

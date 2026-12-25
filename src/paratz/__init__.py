@@ -15,4 +15,4 @@ coordinator/agent/sandbox/LLM interfaces — is unchanged. Runs fully offline on
 a deterministic stub; a hosted model head (per-task routing) is optional.
 """
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"

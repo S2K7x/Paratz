@@ -6,7 +6,7 @@ each one with a reproducible proof of concept, and help fix it. It is built by
 **merging the best ideas and code from existing projects** rather than
 reinventing the wheel.
 
-> Status: early build, **v0.5**. It proves SQL injection, IDOR, reflected XSS,
+> Status: early build, **v0.6**. It proves SQL injection, IDOR, reflected XSS,
 > privilege escalation, mass assignment and GraphQL authorization flaws, and runs
 > offline (no API key, no Docker). So far it is tested against its own fixtures
 > only; a baseline on public vulnerable apps is still open.
@@ -74,11 +74,14 @@ jobs:
   that file or the workflow can change what is scanned, so review such changes,
   and do not run this on pull requests from people you do not trust.
 - Other inputs: `openapi` (JSON files, one per line) and `out-dir`. Outputs:
-  `exit-code`, `status`, `proven`, `report` and `sarif` (paths).
+  `exit-code`, `status`, `proven`, and `report`, `sarif` and `proofs` (paths).
 - The job also fails when the scan is refused (3) or incomplete (4). Only a scan
   that ran to its end and tested something is uploaded, because code scanning
   closes every alert that a new upload does not list. A closed alert means "not
-  proven in the last scan", which is not a proof that it is fixed.
+  proven in the last scan", which is not a proof that it is fixed. To get that
+  proof, give the `proofs` output of an earlier run back as the `retest` input: a
+  finding that can neither be proven again nor shown to be fixed then makes the
+  scan incomplete, so nothing is uploaded. Keep that file somewhere private.
 - **Logs and artifacts of a public repository are public.** The job summary has
   counts only, but the log can show URLs that failed. The report is not uploaded;
   if you add that step yourself, remember that it describes how to exploit each
@@ -86,6 +89,41 @@ jobs:
 - XSS is not tested (the action installs no browser), and no AI model is used.
 - In code scanning, a finding is filed under the URL's path, such as `api/users`.
   That is not a file in your repository, so no source code is shown.
+
+### Is it fixed? Replaying the proof
+
+Each scan writes `proofs.json` next to its report. After a fix, replay it:
+
+```bash
+paratz retest --proofs paratz-out/first/proofs.json --roe paratz.roe.json
+```
+
+| Result | Meaning |
+|---|---|
+| *still there* | the same validator proved the flaw again (*came back* if it had been fixed) |
+| *fixed* | the attack is refused **and** the legitimate request next to it still works |
+| *not concluded* | neither, with the reason: an expired session, a page that is gone, a firewall, an unreachable server... |
+
+The exit code is 1 when a finding at `--fail-on` is still there, 4 when something
+was not concluded, 0 when everything is fixed.
+
+- **Later scans check again.** A scan into the same `--out-dir` replays the
+  findings of earlier scans of that target that it did not prove itself, fixed ones
+  included. From another folder, name the file: `paratz scan ... --retest FILE`.
+  To stop checking a finding (say, its page was removed on purpose), delete its
+  entry from the file.
+- **Scans started in the web UI do not replay**, because the reviewed plan does not
+  list it.
+- The file has URLs, parameters, object ids, other form fields and the *names* of
+  accounts. Sessions, passwords and private texts are not in it: they come from the
+  rules of engagement again, and so do scope, impact level and the permission to
+  change data. It does say where the target is vulnerable, so keep it as private as
+  the report, and only replay files you trust.
+- A role's refusal counts as *fixed* only if its session is shown to be alive. Give
+  the account a `login`, or add an access rule for a page that role may read, such
+  as `{"path": "/home", "roles": ["admin", "user"]}`.
+- *Fixed* means that this proof, and Paratz's standard variants of it, no longer
+  work. It does not say that no other attack does.
 
 ### Launching a scan from the browser
 
