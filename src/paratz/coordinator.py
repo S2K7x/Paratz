@@ -63,6 +63,8 @@ from .roe import AccessRule, Account, RulesOfEngagement
 from .sandbox.base import Sandbox
 from .sandbox.noop import NoopSandbox
 from .sessions import SessionManager, open_sessions
+from .source import SourceError, SourceTree, load_source
+from .whitebox import import_source
 
 
 @dataclass
@@ -129,6 +131,13 @@ class RunResult:
     spec_operations: int = 0
     spec_points: int = 0
     spec_skipped: list[str] = field(default_factory=list)
+    # Source code (v0.7): operations read, the inputs only it knew, the routes the
+    # live side never showed, live paths no route explains, and what was left out.
+    source_operations: int = 0
+    source_points: int = 0
+    source_only: list[str] = field(default_factory=list)
+    source_skipped: list[str] = field(default_factory=list)
+    live_only: list[str] = field(default_factory=list)
     # Sessions (v0.4): accounts Paratz logged in itself (scripted login) and
     # how many times an expired session was refreshed by logging in again.
     accounts_logged_in: int = 0
@@ -830,6 +839,15 @@ class Coordinator:
                 except SpecError as exc:
                     self.audit.record("openapi_error", file=Path(spec).name, error=str(exc))
                     errors.append(str(exc))
+            # v0.7 white-box: last, so that it only adds what is still unknown.
+            trees: list[SourceTree] = []
+            for folder in self.roe.source_dirs:
+                try:
+                    trees.append(load_source(folder))
+                except SourceError as exc:
+                    self.audit.record("source_error", folder=Path(folder).name, error=str(exc))
+                    errors.append(str(exc))
+            import_source(crawl, trees, target, ctx.authorize, self.audit)
             if not stopped():
                 errors += import_graphql(
                     crawl, self.roe, target, self.http, ctx.authorize, self.audit
@@ -861,7 +879,9 @@ class Coordinator:
                 json_points=len(json_points),
                 path_points=len(path_points),
                 spec_operations=crawl.spec_operations,
-                spec_points=len(crawl.declared),
+                spec_points=crawl.spec_points,
+                source_operations=crawl.source_operations,
+                source_points=crawl.source_points,
                 reviewed=reviewed is not None,
             )
 
@@ -1340,8 +1360,13 @@ class Coordinator:
             rendered_pages=rendered_pages,
             captured_requests=captured_requests,
             spec_operations=crawl.spec_operations if crawl is not None else 0,
-            spec_points=len(crawl.declared) if crawl is not None else 0,
+            spec_points=crawl.spec_points if crawl is not None else 0,
             spec_skipped=list(crawl.spec_skipped) if crawl is not None else [],
+            source_operations=crawl.source_operations if crawl is not None else 0,
+            source_points=crawl.source_points if crawl is not None else 0,
+            source_only=list(crawl.source_only) if crawl is not None else [],
+            source_skipped=list(crawl.source_skipped) if crawl is not None else [],
+            live_only=list(crawl.live_only) if crawl is not None else [],
             accounts_logged_in=logged_in,
             session_refreshes=refreshes,
             errors=errors,

@@ -56,6 +56,13 @@ Rationale and sources are in `research/03-architecture-and-techniques.md` and
   Swagger file into `DeclaredPoint`s on the `CrawlResult`, so declared inputs
   follow the same path as crawled ones (plan, coordinator, validators). It sends
   nothing, and the spec cannot choose the host.
+- **White-box** (v0.7): `source.py` reads the routes of a local Flask source tree
+  with `ast`, without importing or running it, and notes whatever it cannot read
+  for certain. `whitebox.py` compares them with the crawl and the specifications
+  and adds only unknown inputs, as `DeclaredPoint`s, using a live URL of the route
+  as the baseline if there is one. The source is a hint about where to look; the
+  validators still prove every finding live. Source routes are not given to the
+  authorization matrix yet, which would request them with a privileged session.
 - **Authorization matrix** (`access.py`, v0.5): turns account roles and the RoE's
   `access_rules` into (page, role) checks for `AccessAgent` / `AccessValidator`,
   and drops IDOR probes the declared policy allows. A rule with a

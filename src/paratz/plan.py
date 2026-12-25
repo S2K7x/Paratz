@@ -47,6 +47,8 @@ from .http import HttpClient
 from .massassign import mass_plan, mass_test_id
 from .openapi import SpecError, import_spec
 from .roe import RulesOfEngagement
+from .source import SourceError, load_source
+from .whitebox import import_source
 
 __all__ = [
     "CLASSES",
@@ -149,6 +151,10 @@ def discover_for_plan(
             import_spec(declared, spec, target, roe.scope.is_authorized, audit)
         except SpecError as exc:
             raise DiscoveryRefused(str(exc)) from exc
+    try:
+        trees = [load_source(folder) for folder in roe.source_dirs]
+    except SourceError as exc:
+        raise DiscoveryRefused(str(exc)) from exc
     for rule in roe.graphql:
         try:
             if rule.schema:
@@ -162,6 +168,7 @@ def discover_for_plan(
     crawl.declared_gets = declared.declared_gets
     crawl.spec_operations = declared.spec_operations
     crawl.spec_skipped = declared.spec_skipped
+    import_source(crawl, trees, target, roe.scope.is_authorized, audit)
     crawl.graphql_notes += import_graphql(crawl, roe, target, http, roe.scope.is_authorized, audit)
     audit.record(
         "plan_discovery_end",

@@ -137,7 +137,8 @@ class DiscoveredForm:
 
 @dataclass
 class DeclaredPoint:
-    """One input an API specification declares (see :mod:`paratz.openapi`).
+    """One input an API specification declares (see :mod:`paratz.openapi`), or
+    one found only in the source code (see :mod:`paratz.whitebox`).
 
     Already concrete: ``url`` is absolute and in scope, ``value`` is the sample
     baseline, and ``siblings`` are the other body fields the operation needs,
@@ -174,9 +175,21 @@ class CrawlResult:
     declared_gets: list[str] = field(default_factory=list)
     spec_operations: int = 0
     spec_skipped: list[str] = field(default_factory=list)  # "GET /x: reason"
+    # Source code (v0.7, see :mod:`paratz.whitebox`): operations read, the inputs
+    # only it knew (part of ``declared``), and how it differs from the live side.
+    source_operations: int = 0
+    source_points: int = 0
+    source_only: list[str] = field(default_factory=list)  # "GET /x (file:line)"
+    source_skipped: list[str] = field(default_factory=list)
+    live_only: list[str] = field(default_factory=list)  # paths no route explains
     # GraphQL endpoints named in the RoE (v0.5), and those that could not be read.
     graphql: list[GraphqlSchema] = field(default_factory=list)
     graphql_notes: list[str] = field(default_factory=list)
+
+    @property
+    def spec_points(self) -> int:
+        """Inputs an API specification declared."""
+        return len(self.declared) - self.source_points
 
     def input_points(self) -> list[tuple[str, str, str]]:
         """``(url, param, baseline_value)`` triples this crawl turned up.

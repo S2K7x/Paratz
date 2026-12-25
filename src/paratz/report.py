@@ -6,10 +6,51 @@ from . import __version__
 from .coordinator import RunResult
 from .retest import Retest, RetestRun
 
+MAX_LISTED = 100  # entries of one list on the source code
+
 
 def _cell(text: str) -> str:
     """``text`` as one Markdown table cell."""
     return text.replace("|", "\\|").replace("\n", " ")
+
+
+def _source_lines(result: RunResult) -> list[str]:
+    def listing(title: str, why: str, items: list[str]) -> list[str]:
+        shown = [f"- `{_cell(i.replace('`', chr(39)))}`" for i in items[:MAX_LISTED]]
+        if len(items) > MAX_LISTED:
+            shown.append(f"- ... and {len(items) - MAX_LISTED} more")
+        return [f"### {title}", "", why, "", *shown, ""] if items else []
+
+    return [
+        "## Source code compared with the live application",
+        "",
+        (
+            f"{result.source_operations} operations read from the source, "
+            f"{len(result.source_only)} of them not shown by the crawl or an API "
+            f"specification. {result.source_points} inputs were added to the tests. The "
+            "source only says where to look: every finding below was proven against the "
+            "live application."
+        ),
+        "",
+        *listing(
+            "Only in the source",
+            "Nothing the crawl or a specification showed leads here. That does not prove "
+            "that the route is deployed. A route without inputs was not requested: to check "
+            "who may read it, name it in `access_rules`.",
+            result.source_only,
+        ),
+        *listing(
+            "Only in the live application",
+            "No route in the source explains these paths: the source is incomplete, was "
+            "partly unreadable, or something else answers there.",
+            result.live_only,
+        ),
+        *listing(
+            "Read from the source but not tested",
+            "The absence of a finding here proves nothing:",
+            result.source_skipped,
+        ),
+    ]
 
 
 def _retest_lines(results: list[Retest]) -> list[str]:
@@ -272,6 +313,8 @@ def to_markdown(result: RunResult) -> str:
             *[f"- `{s}`" for s in result.spec_skipped],
             "",
         ]
+    if result.source_operations or result.source_skipped:
+        lines += _source_lines(result)
     if result.not_selected:
         lines += [
             "## Left out of the plan",

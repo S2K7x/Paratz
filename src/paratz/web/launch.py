@@ -171,7 +171,8 @@ def plan_for(
             "pages": len(discovery.pages),
             "forms": len(discovery.forms),
             "rendered_pages": len(discovery.rendered_pages),
-            "spec_points": len(discovery.declared),
+            "spec_points": discovery.spec_points,
+            "source_points": discovery.source_points,
         }
         if discovery is not None
         else None,

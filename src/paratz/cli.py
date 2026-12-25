@@ -5,7 +5,8 @@
     paratz doctor [--json]
     paratz version
     paratz init-roe [--out paratz.roe.json]
-    paratz scan --target URL --roe paratz.roe.json [--openapi FILE] [--out-dir OUT]
+    paratz scan --target URL --roe paratz.roe.json [--openapi FILE]
+                [--source DIR] [--out-dir OUT]
     paratz retest --proofs OUT/proofs.json --roe paratz.roe.json
     paratz serve [--runs-dir DIR] [--port 8787]   (local read-only web UI)
 
@@ -14,7 +15,7 @@ gate exists (so it can fail a CI job); it is also non-zero when the target is
 refused for being out of scope.
 
 Exit codes: 0 ok, 1 severity gate reached, 2 invalid/missing rules of
-engagement, API specification or proof file, 3 target refused (out of scope), 4 scan incomplete (some injection
+engagement, API specification, source folder or proof file, 3 target refused (out of scope), 4 scan incomplete (some injection
 points could not be tested, e.g. the target was unreachable, or an earlier finding
 could neither be proven again nor shown to be fixed).
 """
@@ -42,6 +43,7 @@ from .report import retest_markdown
 from .retest import Retest, run_retest
 from .roe import RulesOfEngagement, write_template
 from .scanning import run_scan
+from .source import SourceError, load_source
 
 
 def _cmd_version(_args: argparse.Namespace) -> int:
@@ -423,6 +425,13 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     except (SpecError, GraphqlError) as exc:
         print(f"invalid API specification: {exc}", file=sys.stderr)
         return 2
+    roe.source_dirs += [s for s in args.source if s not in roe.source_dirs]
+    try:
+        for folder in roe.source_dirs:
+            load_source(folder)
+    except SourceError as exc:
+        print(f"unusable source code: {exc}", file=sys.stderr)
+        return 2
 
     out_dir = Path(args.out_dir)
     # Findings of earlier runs are checked again: those of --retest, or those of
@@ -481,6 +490,12 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         print(
             f"  API operations read: {result.spec_operations}  "
             f"inputs imported: {result.spec_points}  not tested: {len(result.spec_skipped)}"
+        )
+    if result.source_operations or result.source_skipped:
+        print(
+            f"  source code operations read: {result.source_operations}  "
+            f"only in the source: {len(result.source_only)}  "
+            f"inputs added: {result.source_points}  not tested: {len(result.source_skipped)}"
         )
     print(f"  injection points tested: {result.injection_points_tested}")
     if result.access_cells or result.access_notes:
@@ -691,6 +706,14 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         metavar="FILE",
         help="local OpenAPI 3.x / Swagger 2.0 file whose inputs to test (repeatable)",
+    )
+    p_scan.add_argument(
+        "--source",
+        action="append",
+        default=[],
+        metavar="DIR",
+        help="local source folder of the target (Flask) whose routes to test; "
+        "parsed, never run (repeatable)",
     )
     p_scan.add_argument("--out-dir", default="paratz-out", help="output directory")
     p_scan.add_argument(

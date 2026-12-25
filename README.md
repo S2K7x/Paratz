@@ -181,6 +181,34 @@ ignored, URLs are built on your `--target`, and each one must be in scope. Only
 list operations you do not want called under `denied_paths`. The report lists
 every operation and input that was not tested.
 
+### Using the source code (Flask)
+
+A crawl only finds what the application links to. If you have its source, Paratz
+reads the routes and the parameters their handlers use, and tests the ones the
+crawl missed:
+
+```bash
+PYTHONPATH=src python -m paratz scan --target https://staging.example.com/ \
+  --roe paratz.roe.json --source ../shop
+```
+
+For the web UI, name the folder in `paratz.roe.json` instead (`"source_dirs":
+["../shop"]`, relative to that file).
+
+The code is parsed, never imported or run. It only says where to look: a finding
+still has to be proven against the live application. The report lists the routes
+found only in the source, live paths no route explains, and everything that could
+not be read or was not tested.
+
+- Only Flask is supported: `route` and its shortcuts, `add_url_rule` and
+  blueprints, nested ones too. Class-based views and computed paths are listed as
+  not read.
+- Routes whose path, handler or input name suggests a change of data (`delete`,
+  `reset`, `logout`, ...) are left out. That check only looks at names, and **a
+  `POST` can create data**, so list what must not be called under `denied_paths`.
+- An application served below a path (`https://host/shop/`) is not supported yet:
+  its routes are looked for at the root of the host.
+
 ### Roles: can a user reach the admin pages?
 
 Paratz can check whether a role reads pages meant for others. Only you know who
@@ -423,7 +451,7 @@ market, legal, and the merge matrix). Start with
 ## Code layout
 
 ```
-src/paratz/        core package (coordinator, scope, roe, findings, sarif, audit, http, openapi, graphql, ci)
+src/paratz/        core package (coordinator, scope, roe, findings, sarif, audit, http, openapi, source, whitebox, graphql, ci)
   llm/             model-agnostic provider interface: per-task routing (head vs
                    workers), LiteLLM backend, offline stub, config/env builder
   sandbox/         isolated tool execution (+ safe no-op)

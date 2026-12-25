@@ -83,7 +83,7 @@ Small increments, each runnable. Order:
 | **v0.4** [done] | **Discovery & sessions**: crawler (links, forms — **done**; JS routes, captured XHR/fetch calls via the headless browser — **done**); request bodies (form — **done** for SQLi, IDOR and XSS; JSON — **done** for SQLi and IDOR; JSON is not an XSS surface) and path segments (**done** for SQLi, IDOR and XSS) become test inputs for SQLi/XSS/IDOR; scripted login per account (form or JSON, cookie or bearer token) with session refresh — **done**; the threat-model plan covers the new inputs (opt-in read-only discovery crawl at plan time; logins are plan rows) — **done** | Strix, Shannon, RunSybil |
 | **v0.5** [done] | **API engine**: OpenAPI/Swagger import — **done**; authorization matrix of N roles × endpoints, proven by a differential validator — horizontal BOLA/IDOR and vertical privilege escalation — **done for `GET`**, including `anonymous` as a tested role; IDOR through discovered query parameters — **done**; mass assignment — **done for `PATCH`**; GraphQL (introspection, per-field/per-object authorization) — **done for queries** | Escape, RunSybil, XBOW |
 | **v0.6** [done] | GitHub Action, severity gate — **done** (no XSS in the action yet); fix re-test by replaying the PoC (regression: a fixed finding is re-checked on every later scan that is given its proof file) — **done** | Shannon, Strix, Cantina |
-| v0.7 | White-box: source analysis + reconciliation with live (e.g. a mapped `/api/users/{id}` is traced to its controller, a missing authorization check becomes a test the validator proves) | Shannon, Aikido |
+| v0.7 | White-box: source analysis + reconciliation with live — **routes and inputs done for Flask** (e.g. a mapped `/api/users/{id}` is traced to its controller, a missing authorization check becomes a test the validator proves) | Shannon, Aikido |
 | v0.8 | Advanced auth (TOTP/OTP/SSO), memory across runs (endpoints, stack, roles, what was tested) | RunSybil, PentAGI |
 
 **Tool-execution guardrails — gated on the first shell tool, not on a version.**
@@ -355,6 +355,19 @@ proof file between runs; a re-test cannot be pointed at another host (a preview
 deployment), nor started from the web UI; a page that was removed on purpose stays
 *not concluded* until its entry is deleted.
 
+**v0.7 in progress.** White-box.
+First slice shipped: **routes from Flask source** (`source.py`, `whitebox.py`).
+`--source DIR`, or `source_dirs` in the RoE, parses a source tree with `ast` and
+adds the inputs that neither the crawl nor a specification showed. The report
+lists routes only in the source and live paths no route explains. What cannot be
+read for certain (computed paths, class-based views, unregistered blueprints) is
+listed, never guessed.
+
+Known limits: (a) Flask only; (b) an application served below a path is not
+found; (c) inputs read in a helper function, or under a computed name, are missed;
+(d) source routes do not reach the authorization matrix yet, so a route without
+inputs is listed but not requested; (e) the state-changing filter looks at names.
+
 ## Phase 7 — Tests & benchmark bench (continuous from v0.2)
 Unit/integration tests; engine bench (vulnerable lab + 104 XBOW challenges, then
 BountyBench/CyberGym). Always compare to a same-model generic-coding-agent
@@ -400,9 +413,10 @@ Announce end of support, final release, archive the repo, point to alternatives.
 1. **Phase 2, step 1**: baseline — scan Juice Shop and crAPI with Paratz v0.3
    and v0.4, write `research/09-baseline.md` with the Phase 7 metrics. Needs
    Docker and a lab network, so it cannot run in the automated daily build.
-2. **Phase 6, v0.7**: white-box. First slice: read the routes of a local source
-   tree (one framework, standard library only) and reconcile them with the live
-   surface, so that endpoints the crawl never reached become test inputs.
+2. **Phase 6, v0.7, slice 2**: missing authorization checks. Read which Flask
+   routes carry a login or role check (decorators, `before_request`) and which do
+   not, and propose the unprotected ones as access tests that the role
+   differential proves. The operator still declares the intended policy.
 
 Phase 2, step 2 (Strix, Shannon, PentAGI side by side) follows, then confirm
 D4–D7.

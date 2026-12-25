@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **White-box: routes from Flask source (v0.7 slice 1)**. `paratz scan --source DIR`
+  (repeatable), or `source_dirs` in the rules of engagement, parses a local source
+  folder without running it. Inputs of routes that the crawl and the API
+  specification did not show are tested by the existing SQLi, IDOR and XSS stages
+  and listed in the reviewed plan. The report compares the two sides: routes only in
+  the source, live paths no route explains, and what could not be read or was not
+  tested. Routes whose name suggests a change of data are not added.
+
 ## [0.6.0] - 2026-12-25
 
 Phase 6 **v0.6 — CI and re-test**: the GitHub Action with a severity gate, and

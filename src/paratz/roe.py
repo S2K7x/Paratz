@@ -478,6 +478,9 @@ class RulesOfEngagement:
     # Local OpenAPI/Swagger files describing the target's API (see openapi.py).
     # They only add inputs to test; the scope above still decides every URL.
     api_specs: list[str] = field(default_factory=list)
+    # Local source folders of the target (see source.py). Like a specification
+    # they only add inputs; the code is parsed, never run.
+    source_dirs: list[str] = field(default_factory=list)
     # The application's intended access policy, for the authorization matrix.
     # Rules never widen the scope: every URL still passes the check above.
     access_rules: list[AccessRule] = field(default_factory=list)
@@ -544,6 +547,7 @@ class RulesOfEngagement:
             consensus_runs=_consensus_runs(data),
             accounts=accounts,
             api_specs=_string_list(data, "api_specs", where=""),
+            source_dirs=_string_list(data, "source_dirs", where=""),
             access_rules=[AccessRule.from_dict(r) for r in rules or []],
             graphql=[GraphqlRule.from_dict(g) for g in graphql or []],
             mass_assignment=[MassAssignmentRule.from_dict(m, accounts) for m in mass or []],
@@ -579,8 +583,9 @@ class RulesOfEngagement:
     def load(cls, path: str | Path) -> RulesOfEngagement:
         text = Path(path).read_text(encoding="utf-8")
         roe = cls.from_dict(json.loads(text))
-        # Relative specification paths are relative to the RoE file.
+        # Relative specification and source paths are relative to the RoE file.
         roe.api_specs = [str(Path(path).parent / spec) for spec in roe.api_specs]
+        roe.source_dirs = [str(Path(path).parent / folder) for folder in roe.source_dirs]
         for rule in roe.graphql:
             if rule.schema:
                 rule.schema = str(Path(path).parent / rule.schema)
