@@ -159,6 +159,38 @@ def to_markdown(result: RunResult) -> str:
             ),
             "",
         ]
+    if result.restore_by_hand:
+        lines += [
+            "## Restore by hand",
+            "",
+            (
+                "Paratz changed these values for a test and could not confirm that it put "
+                "them back. Check them now:"
+            ),
+            "",
+            *[f"- {r}" for r in result.restore_by_hand],
+            "",
+        ]
+    if result.mass_cells or result.mass_notes:
+        lines += ["## Mass assignment", ""]
+        if result.mass_cells:
+            lines += [
+                (
+                    "Each account tried to set a protected field on its own object. A changed "
+                    "value was put back unless the report says otherwise."
+                ),
+                "",
+                "| Endpoint | Field | Account | Result |",
+                "|---|---|---|---|",
+                *[
+                    f"| `PATCH {_cell(c.url)}` | {_cell(c.field)} | {_cell(c.account)} | "
+                    f"{_cell(c.outcome + (f': {c.detail}' if c.detail else ''))} |"
+                    for c in result.mass_cells
+                ],
+                "",
+            ]
+        if result.mass_notes:
+            lines += ["Not tested:", "", *[f"- {n}" for n in result.mass_notes], ""]
     if result.access_cells or result.access_notes:
         lines += ["## Authorization matrix", ""]
         if result.access_cells:

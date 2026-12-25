@@ -67,6 +67,11 @@ Rationale and sources are in `research/03-architecture-and-techniques.md` and
   reference behave alike, so the probe carries the victim account's declared
   `private_text` and `IdorValidator` requires it in the reply. Without one the
   parameter is reported as not tested.
+- **Mass assignment** (`massassign.py`, v0.5): the only stage that changes data.
+  `mass_plan` turns the RoE's `mass_assignment` entries into probes, only with
+  `allow_destructive`. `MassAssignmentValidator` writes one field of the account's
+  own object, proves the change by a separate read and restores it. It runs last
+  and once. See ADR-0009.
 - **Validators** (`validators/`): deterministic, non-LLM experiments that
   confirm a candidate is really exploitable — the core trust mechanism.
   `SqliValidator` uses a reproducible boolean-based differential oracle.

@@ -58,7 +58,22 @@ Phase 6 **v0.5 — API engine**, in progress.
   name suggests a change or a logout (`/cart/delete?id=1`), which are never
   requested with an account's session in this stage.
 
+- **Mass assignment (v0.5 slice 5)**. A `mass_assignment` entry in the rules of
+  engagement names fields an account must not be able to set on its own object.
+  Paratz sends each one in a `PATCH`, and a new `MassAssignmentValidator` proves
+  the flaw (CWE-915) only when a separate read shows the value was stored. **This
+  test changes data**, so it also needs `allow_destructive: true`, works only on
+  the account's own object, writes nothing it could not undo, and puts the
+  original value back, also after a network failure or Ctrl-C. A value that could
+  not be put back is reported under *Restore by hand*. New `data_write` /
+  `data_restore` audit records. See ADR-0009.
+
 ### Changed
+- **IDOR probes on discovered path ids and body fields skip requests that look
+  state-changing** (`/item/1/delete`, `POST /orders/cancel`, a form with
+  `action=delete`), as query parameters already did. Such a probe carried one
+  account's session and another account's object id, so it could have deleted that
+  object. The plan and the report list what was skipped.
 - IDOR between two accounts with *different* declared roles is tested only where
   an `all_objects` rule applies; the report counts what was left out. Accounts
   without a `role` behave as before.

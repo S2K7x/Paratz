@@ -15,7 +15,9 @@ import math
 import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
+from .discovery import _looks_like_id
 from .scope import Scope, _match, normalize_path, validate_allowed_host_pattern
 
 # Markers left in the `init-roe` template. A RoE that still contains one has not
@@ -329,6 +331,76 @@ class AccessRule:
         )
 
 
+@dataclass
+class MassAssignmentRule:
+    """Fields an account must not be able to set on its *own* object.
+
+    The only setting that makes Paratz change data (it puts the original value
+    back), so it is written out per endpoint, never inferred, and it does nothing
+    unless ``allow_destructive`` is true as well.
+
+    - ``path``: receives ``PATCH`` with one field. ``{id}`` stands for the
+      account's first ``owned_object_ids`` entry; a literal id is refused, so a
+      typing error cannot point the write at somebody else's object.
+    - ``read_path``: a ``GET`` that returns the stored object as JSON
+      (default: ``path``). ``object`` is the dotted path to it in the reply.
+    - ``fields``: each protected field and the value to try.
+    """
+
+    path: str
+    account: str
+    fields: dict[str, Any]
+    read_path: str
+    object_path: str = ""
+
+    @classmethod
+    def from_dict(cls, data: object, accounts: list[Account]) -> MassAssignmentRule:
+        if not isinstance(data, dict):
+            raise ValueError("each entry of 'mass_assignment' must be a JSON object")  # noqa: TRY004
+        where = f"mass_assignment {data.get('path')!r}"
+        unknown = sorted(set(data) - {"path", "account", "fields", "read_path", "object"})
+        if unknown:
+            raise ValueError(f"{where}: unknown setting(s) {', '.join(map(str, unknown))}")
+        account = next((a for a in accounts if a.name == data.get("account")), None)
+        if account is None:
+            raise ValueError(f"{where}: 'account' must name one of the accounts")
+        path = data.get("path")
+        read_path = data.get("read_path", path)
+        for key, value in (("path", path), ("read_path", read_path)):
+            _own_object_path(value, f"{where}: '{key}'", account)
+        fields = data.get("fields")
+        if not isinstance(fields, dict) or not fields or not all(k.strip() for k in fields):
+            raise ValueError(f"{where}: 'fields' must map at least one field to the value to try")
+        if any(isinstance(v, str) and _has_placeholder(v) for v in fields.values()):
+            raise ValueError(f"{where}: 'fields' still contains a template placeholder")
+        return cls(
+            path=path,
+            account=account.name,
+            fields=dict(fields),
+            read_path=read_path,
+            object_path=_optional_str(data, "object", where),
+        )
+
+
+def _own_object_path(path: object, where: str, account: Account) -> None:
+    """Refuse a path that may name anything but the account's own object."""
+    if not isinstance(path, str) or not path.startswith("/") or path.startswith("//"):
+        raise ValueError(f"{where} must start with a single '/', got {path!r}")
+    if any(c in path for c in "?#*[]%\\") or not path.isprintable():
+        raise ValueError(f"{where} must be a plain path, without a query, pattern or encoding")
+    segments = path.split("/")
+    for segment in segments:
+        if segment in (".", "..") or (segment != "{id}" and ("{" in segment or "}" in segment)):
+            raise ValueError(f"{where}: unexpected path segment {segment!r}")
+        if _looks_like_id(segment) or segment in account.owned_object_ids:
+            raise ValueError(
+                f"{where}: write {{id}} instead of {segment!r}; it stands for the first "
+                "object id the account owns"
+            )
+    if "{id}" in segments and not account.owned_object_ids:
+        raise ValueError(f"{where}: {{id}} needs 'owned_object_ids' on the account")
+
+
 class ImpactLevel(enum.Enum):
     """How aggressive the run may be (modeled on XBOW's off/moderate/deep)."""
 
@@ -358,6 +430,9 @@ class RulesOfEngagement:
     # The application's intended access policy, for the authorization matrix.
     # Rules never widen the scope: every URL still passes the check above.
     access_rules: list[AccessRule] = field(default_factory=list)
+    # Protected fields to try to set on a test account's own object. These tests
+    # change data and restore it; inert unless ``allow_destructive`` is true.
+    mass_assignment: list[MassAssignmentRule] = field(default_factory=list)
     notes: str = ""
 
     @classmethod
@@ -401,6 +476,9 @@ class RulesOfEngagement:
         rules = data.get("access_rules")
         if rules is not None and not isinstance(rules, list):
             raise ValueError("'access_rules' must be a list of objects")
+        mass = data.get("mass_assignment")
+        if mass is not None and not isinstance(mass, list):
+            raise ValueError("'mass_assignment' must be a list of objects")
         roe = cls(
             authorized_by=authorized_by,
             scope=scope,
@@ -411,6 +489,7 @@ class RulesOfEngagement:
             accounts=accounts,
             api_specs=_string_list(data, "api_specs", where=""),
             access_rules=[AccessRule.from_dict(r) for r in rules or []],
+            mass_assignment=[MassAssignmentRule.from_dict(m, accounts) for m in mass or []],
             notes=str(data.get("notes", "")),
         )
         roe._refuse_placeholders()

@@ -30,6 +30,7 @@ from .browser import build_browser
 from .findings import Severity, max_severity
 from .llm import build_provider
 from .llm import write_template as write_models_template
+from .massassign import PROVEN
 from .openapi import SpecError, load_spec
 from .roe import RulesOfEngagement, write_template
 from .scanning import run_scan
@@ -465,6 +466,12 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             f"{proven} escalation(s) proven, "
             f"{undecided + len(result.access_notes)} not decided (see the report)"
         )
+    if result.mass_cells or result.mass_notes:
+        accepted = sum(1 for c in result.mass_cells if c.outcome == PROVEN)
+        print(
+            f"  mass assignment: {len(result.mass_cells)} field(s) tried, {accepted} accepted, "
+            f"{len(result.mass_notes)} entry(ies) not tested (see the report)"
+        )
     if result.accounts_logged_in:
         print(
             f"  accounts logged in: {result.accounts_logged_in}"
@@ -477,6 +484,9 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     if result.errors:
         print(f"  ERRORS: {len(result.errors)} injection point(s) could not be tested")
     print(f"  report: {out_dir / 'report.md'}")
+    # Whatever the exit code below: somebody has to act on these.
+    for left in result.restore_by_hand:
+        print(f"WARNING: not restored, check it now: {left}", file=sys.stderr)
 
     code = 0
     gate = Severity(args.fail_on)

@@ -162,9 +162,46 @@ good as the text you give. It is not written to the audit log or the report.
 These requests carry the accounts' sessions, so **put any `GET` that changes
 something under `denied_paths`**. As a second safeguard, a discovered query
 parameter on a URL whose name suggests a change or a logout
-(`/cart/delete?id=1`) is not tested for IDOR. The report lists what was left
-out. Parameters in the target URL itself, path ids and body fields are tested as
-before, with or without a `private_text`.
+(`/cart/delete?id=1`) is not tested for IDOR. The same goes for discovered path
+ids and body fields (`/item/1/delete`, a form with `action=delete`). The report
+lists what was left out. The check only looks at names, and it does not apply to
+parameters in the target URL itself. Path ids, body fields and those parameters
+need no `private_text`.
+
+### Mass assignment: can a user promote itself? (changes data)
+
+Some APIs store every field they are sent, so adding `"role": "admin"` to a
+profile update makes the user an administrator. This can only be proven by
+writing, so **it is off unless you ask for it twice**: `allow_destructive`, and an
+entry that names the endpoint, the account and the fields:
+
+```json
+{
+  "allow_destructive": true,
+  "mass_assignment": [
+    {"path": "/api/users/{id}", "account": "alice", "fields": {"role": "admin", "is_admin": true}}
+  ]
+}
+```
+
+- `path`: receives a `PATCH` with one field at a time. `{id}` is the first of the
+  account's `owned_object_ids`; other ids are refused. A name in the path
+  (`/api/users/bob`) cannot be recognised as an id, so check that it is the
+  account's own.
+- `fields`: what this account must *not* be able to set, and the value to try.
+- `read_path` (optional): the `GET` that returns the stored object as JSON, if it
+  is not `path`. `object` (optional): where the object is in the reply, for
+  example `"data.user"`.
+
+Paratz reads the field, writes the value, reads again, and puts the original
+value back. A finding needs the second read to show the new value; the reply to
+the `PATCH` is not trusted. If the field cannot be read first, nothing is written.
+If the original value cannot be put back, the command prints a warning
+and the report has a **Restore by hand** section with the value to set. The original value is also in the audit log.
+
+Use a test system and a throwaway account: emails, webhooks and other side
+effects cannot be undone. Updates through `PUT` or `POST` are not tested. See
+[ADR-0009](docs/adr/0009-tests-that-change-data.md).
 
 ### Test accounts that log themselves in
 

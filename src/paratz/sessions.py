@@ -39,6 +39,7 @@ import os
 import urllib.parse
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
+from typing import Any
 
 from .audit import AuditLog
 from .http import HttpClient, HttpResponse, TransportError
@@ -320,7 +321,7 @@ class SessionRefreshingHttpClient(HttpClient):
         params: dict[str, str] | None = None,
         headers: dict[str, str] | None = None,
         data: dict[str, str] | None = None,
-        json_body: dict[str, str] | None = None,
+        json_body: dict[str, Any] | None = None,
     ) -> HttpResponse:
         state, stale = self.sessions.owner_of(headers)
         if state is not None and stale:

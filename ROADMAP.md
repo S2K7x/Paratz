@@ -21,7 +21,8 @@ Positioning: open-source, local-first, evidence-driven — best at proving
 - v0.4: discovery & sessions — crawler (forms, JS routes, XHR/fetch), request
   bodies (form + JSON) as test inputs, scripted login per account.
 - v0.5: API engine — OpenAPI import (done), N-role authorization matrix (BOLA +
-  privilege escalation and missing login; done for `GET`), mass assignment, then GraphQL.
+  privilege escalation and missing login; done for `GET`), mass assignment (done for
+  `PATCH`), then GraphQL.
 - v0.6: SARIF/GitHub Action/severity gate; fix re-test by replaying the PoC.
 - v0.7: white-box (source + live reconciliation, Shannon-style).
 - v0.8: advanced auth (TOTP/OTP/SSO), memory across runs.

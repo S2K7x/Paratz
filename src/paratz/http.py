@@ -28,6 +28,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 # Header used to tag Paratz traffic so defenders can identify it.
 TRAFFIC_TAG_HEADER = "X-Paratz-Scan"
@@ -93,7 +94,7 @@ class HttpClient(abc.ABC):
         params: dict[str, str] | None = None,
         headers: dict[str, str] | None = None,
         data: dict[str, str] | None = None,
-        json_body: dict[str, str] | None = None,
+        json_body: dict[str, Any] | None = None,
     ) -> HttpResponse:
         """Send one request.
 
@@ -295,7 +296,7 @@ class UrllibHttpClient(HttpClient):
         params: dict[str, str] | None = None,
         headers: dict[str, str] | None = None,
         data: dict[str, str] | None = None,
-        json_body: dict[str, str] | None = None,
+        json_body: dict[str, Any] | None = None,
     ) -> HttpResponse:
         if params:
             parts = urllib.parse.urlsplit(url)
@@ -379,7 +380,7 @@ class InProcessHttpClient(HttpClient):
         params: dict[str, str] | None = None,
         headers: dict[str, str] | None = None,
         data: dict[str, str] | None = None,
-        json_body: dict[str, str] | None = None,
+        json_body: dict[str, Any] | None = None,
     ) -> HttpResponse:
         parts = urllib.parse.urlsplit(url)
         query = dict(urllib.parse.parse_qsl(parts.query, keep_blank_values=True))

@@ -21,6 +21,7 @@ not crawl again under a plan) and tests only the approved inputs.
 
 from __future__ import annotations
 
+import json
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -29,6 +30,7 @@ from .audit import AuditLog
 from .browser.base import BrowserProbe
 from .coordinator import (
     DiscoveredInputs,
+    discovered_idor_notes,
     discovered_idor_probes,
     discovered_inputs,
     idor_probes,
@@ -36,11 +38,11 @@ from .coordinator import (
     login_test_id,
     point_id,
     probe_id,
-    query_idor_notes,
     test_id,
 )
 from .discovery import Crawler, CrawlResult
 from .http import HttpClient
+from .massassign import mass_plan, mass_test_id
 from .openapi import SpecError, import_spec
 from .roe import RulesOfEngagement
 
@@ -85,6 +87,12 @@ CLASSES = {
         "label": "Reflected XSS",
         "validator": "the payload must execute in a headless browser",
         "impact": "non-destructive",
+    },
+    "mass": {
+        "label": "Mass assignment",
+        "validator": "a separate read must show the value that was sent, where the original "
+        "value was",
+        "impact": "CHANGES DATA: one field of the account's own object, restored afterwards",
     },
     "login": {
         "label": "Scripted login",
@@ -276,7 +284,7 @@ def build_plan(
                     note="add an 'all_objects' access rule to decide it",
                 )
             )
-        for note in query_idor_notes(found.query, roe.accounts):
+        for note in discovered_idor_notes(found, roe.accounts):
             plan.append(
                 item(
                     "idor",
@@ -399,6 +407,35 @@ def build_plan(
                 available=browser_available,
                 note=xss_note,
                 location=p.location,
+            )
+        )
+    mass = mass_plan(target, roe, roe.accounts)
+    for change in mass.probes:
+        plan.append(
+            item(
+                "mass",
+                id=mass_test_id(change),
+                url=change.url,
+                param=change.field,
+                attacker=change.account.name,
+                why=f"Your rules say '{change.account.name}' must not be able to set "
+                f"'{change.field}': it tries the value {json.dumps(change.value)} on its own "
+                "object, and Paratz then puts the original value back.",
+                available=exploit,
+                note=off_note,
+                location="json",
+            )
+        )
+    for note in mass.notes:
+        plan.append(
+            item(
+                "mass",
+                id=None,
+                url=target,
+                param=None,
+                why=note,
+                available=False,
+                note="not tested",
             )
         )
     return plan

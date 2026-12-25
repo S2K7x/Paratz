@@ -81,7 +81,7 @@ Small increments, each runnable. Order:
 | **v0.2** [done] | Real coordinator + ephemeral workers; SQLi end to end with a deterministic boolean-differential validator; HTTP client (tagged, rate-limited); report. Tested offline against an in-process vulnerable fixture | XBOW (idea), Shannon |
 | **v0.3** [done] | IDOR (A/B accounts) + XSS (headless browser); consensus; dedup | RunSybil, BugBunny, XBOW |
 | **v0.4** [done] | **Discovery & sessions**: crawler (links, forms — **done**; JS routes, captured XHR/fetch calls via the headless browser — **done**); request bodies (form — **done** for SQLi, IDOR and XSS; JSON — **done** for SQLi and IDOR; JSON is not an XSS surface) and path segments (**done** for SQLi, IDOR and XSS) become test inputs for SQLi/XSS/IDOR; scripted login per account (form or JSON, cookie or bearer token) with session refresh — **done**; the threat-model plan covers the new inputs (opt-in read-only discovery crawl at plan time; logins are plan rows) — **done** | Strix, Shannon, RunSybil |
-| v0.5 | **API engine**: OpenAPI/Swagger import — **done**; authorization matrix of N roles × endpoints, proven by a differential validator — horizontal BOLA/IDOR and vertical privilege escalation — **done for `GET`**, including `anonymous` as a tested role; IDOR through discovered query parameters — **done**; mass assignment; then GraphQL (introspection, per-field/per-object authorization) | Escape, RunSybil, XBOW |
+| v0.5 | **API engine**: OpenAPI/Swagger import — **done**; authorization matrix of N roles × endpoints, proven by a differential validator — horizontal BOLA/IDOR and vertical privilege escalation — **done for `GET`**, including `anonymous` as a tested role; IDOR through discovered query parameters — **done**; mass assignment — **done for `PATCH`**; then GraphQL (introspection, per-field/per-object authorization) | Escape, RunSybil, XBOW |
 | v0.6 | GitHub Action, severity gate; fix re-test by replaying the PoC (regression: a fixed finding is re-checked on every later scan) | Shannon, Strix, Cantina |
 | v0.7 | White-box: source analysis + reconciliation with live (e.g. a mapped `/api/users/{id}` is traced to its controller, a missing authorization check becomes a test the validator proves) | Shannon, Aikido |
 | v0.8 | Advanced auth (TOTP/OTP/SSO), memory across runs (endpoints, stack, roles, what was tested) | RunSybil, PentAGI |
@@ -306,10 +306,17 @@ and its absence from the attacker's own object, the anonymous reply and an echo
 of the id. Links whose name suggests a change or a logout are not requested in
 this stage. Everything left out is listed in the plan and the report.
 
+Fifth slice shipped: **mass assignment** (`massassign.py`, ADR-0009), the first
+test that changes data. It needs `allow_destructive` and a `mass_assignment` entry
+naming the endpoint, account, field and value. It writes one field of the
+account's own object with `PATCH`, proves the change by a separate read and puts
+the original value back, or says loudly that it could not. The same change
+extends the state-changing name filter of IDOR probes to path ids and body fields.
+
 Known limits, for the next slices: (a) discovered and imported **query**
 parameters are IDOR probes only against accounts with a `private_text`, and the
-proof is as good as that text. Path ids on links such as `/item/1/delete` are
-still requested with a session unless `denied_paths` covers them; (b) the
+proof is as good as that text. The state-changing filter only looks at names,
+so `denied_paths` remains the real protection; (b) the
 tested value is always sent as a string, so an API that insists on a JSON
 integer rejects it (a miss, never a false finding); (c) SQLi and XSS requests
 carry no session, so endpoints behind a login are only reached by IDOR; (d)
@@ -318,7 +325,9 @@ looks like an IDOR to the two-account oracle unless an `all_objects` rule says
 so; (e) a restricted page that anyone can read without logging in is proven only
 where the rule has a `restricted_text`, and the proof is as good as that text;
 (f) role checks compare whole replies, so a page that differs per
-reader is "not concluded", and `POST` operations are not role-checked.
+reader is "not concluded", and `POST` operations are not role-checked; (g) mass
+assignment is tested through `PATCH` with a single-field JSON body only, not
+`PUT`, `POST` or a wrapped body.
 
 ## Phase 7 — Tests & benchmark bench (continuous from v0.2)
 Unit/integration tests; engine bench (vulnerable lab + 104 XBOW challenges, then
@@ -366,11 +375,10 @@ Announce end of support, final release, archive the repo, point to alternatives.
    and v0.4, write `research/09-baseline.md` with the Phase 7 metrics. Needs
    Docker and a lab network, so it cannot run in the automated daily build.
 2. **Phase 6, v0.5**: API engine. OpenAPI/Swagger import and the `GET`
-   authorization matrix (with `anonymous`) and IDOR through discovered query
-   parameters are done. Next, fifth slice: mass assignment. It writes data, so
-   it starts with a safety design: opt-in per endpoint in the RoE, only on the
-   test accounts' own objects, and restoring the original value. Extending the
-   state-changing link filter to path ids is a small item to do first.
+   authorization matrix (with `anonymous`), IDOR through discovered query
+   parameters and mass assignment (`PATCH`) are done. Next, sixth and last
+   slice: GraphQL (introspection, then per-field and per-object authorization
+   with the existing validators). Then release 0.5.0.
 
 Phase 2, step 2 (Strix, Shannon, PentAGI side by side) follows, then confirm
 D4–D7.

@@ -34,6 +34,7 @@ from .agents.access import AccessAgent, AccessProbe
 from .agents.base import AgentContext
 from .agents.idor import IdorAgent, IdorProbe
 from .agents.mapper import MapperAgent
+from .agents.massassign import MassAssignmentAgent, MassAssignmentProbe
 from .agents.sqli import InjectionPoint, SqliAgent
 from .agents.xss import XssAgent, XssPoint
 from .audit import AuditLog
@@ -46,6 +47,7 @@ from .http import HttpClient, TransportError, UrllibHttpClient
 from .knowledge import IDOR_METHODOLOGY
 from .llm.base import LLMProvider, Message, Role
 from .llm.stub import StubProvider
+from .massassign import PROVEN, REFUSED, MassCell, mass_plan, mass_test_id
 from .openapi import SpecError, import_spec
 from .roe import AccessRule, Account, RulesOfEngagement
 from .sandbox.base import Sandbox
@@ -89,6 +91,11 @@ class RunResult:
     # account, an endpoint or a rule.
     access_cells: list[AccessCell] = field(default_factory=list)
     access_notes: list[str] = field(default_factory=list)
+    # Mass assignment (v0.5): one cell per protected field, what could not be
+    # tested, and values that could not be put back and need a human.
+    mass_cells: list[MassCell] = field(default_factory=list)
+    mass_notes: list[str] = field(default_factory=list)
+    restore_by_hand: list[str] = field(default_factory=list)
     xss_points_tested: int = 0
     # Of which a field of a discovered POST form, submitted by the browser
     # (v0.4). Counted within xss_points_tested too; broken out for the report.
@@ -215,9 +222,10 @@ def idor_probes(
     return probes
 
 
-# Names that suggest a GET changes something or ends the session. IDOR probes carry
-# an account's session, so a discovered link like ``/cart/delete?id=1`` or
-# ``/logout?next=/`` is reported as not tested instead of being requested.
+# Names that suggest a request changes something or ends the session. IDOR probes
+# carry an account's session and another account's object id, so a discovered link
+# like ``/item/1/delete`` or ``/logout?next=/``, or a form posting to
+# ``/orders/cancel``, is reported as not tested instead of being requested.
 _STATE_CHANGING = re.compile(
     r"delete|remove|destroy|erase|purge|revoke|cancel|disable|deactivate|unsubscribe|reset"
     r"|log[-_ ]?(?:out|off)|sign[-_ ]?(?:out|off)",
@@ -227,9 +235,11 @@ _STATE_CHANGING = re.compile(
 
 def _may_change_state(point: InjectionPoint) -> bool:
     parts = urlsplit(point.url)
+    # A form can carry the action in a value: ``action=delete``.
+    others = [point.value, *(text for pair in point.siblings.items() for text in pair)]
     return any(
-        _STATE_CHANGING.search(unquote_plus(text))
-        for text in (parts.path, parts.query, point.param)
+        _STATE_CHANGING.search(unquote_plus(str(text)))
+        for text in (parts.path, parts.query, point.param, *others)
     )
 
 
@@ -270,12 +280,7 @@ def query_idor_notes(query_points: list[InjectionPoint], accounts: list[Account]
     owners = [a for a in accounts if a.owned_object_ids]
     if len(owners) < 2 or not query_points:
         return []
-    notes = [
-        f"parameter '{p.param}' of {p.url}: not tested for IDOR, because the name suggests "
-        "that the request changes data or logs out"
-        for p in query_points
-        if _may_change_state(p)
-    ]
+    notes = _state_change_notes(query_points)
     testable = len(query_points) - len(notes)
     missing = [a.name for a in owners if not a.private_text]
     if testable and missing:
@@ -285,6 +290,24 @@ def query_idor_notes(query_points: list[InjectionPoint], accounts: list[Account]
             "give the account a 'private_text' that only its own objects contain"
         )
     return notes
+
+
+def _state_change_notes(points: list[InjectionPoint]) -> list[str]:
+    return [
+        f"parameter '{p.param}' of {p.url}: not tested for IDOR, because the name suggests "
+        "that the request changes data or logs out"
+        for p in points
+        if _may_change_state(p)
+    ]
+
+
+def discovered_idor_notes(inputs: DiscoveredInputs, accounts: list[Account]) -> list[str]:
+    """What :func:`discovered_idor_probes` left out, and why."""
+    if sum(1 for a in accounts if a.owned_object_ids) < 2:
+        return []
+    return query_idor_notes(inputs.query, accounts) + _state_change_notes(
+        inputs.path + inputs.form + inputs.json
+    )
 
 
 def path_idor_probes(path_points: list[InjectionPoint], accounts: list[Account]) -> list[IdorProbe]:
@@ -302,6 +325,8 @@ def path_idor_probes(path_points: list[InjectionPoint], accounts: list[Account])
     probes: list[IdorProbe] = []
     seen: set[tuple] = set()
     for point in path_points:
+        if _may_change_state(point):
+            continue
         for attacker in accounts:
             if not attacker.owned_object_ids:
                 continue
@@ -353,6 +378,8 @@ def body_idor_probes(body_points: list[InjectionPoint], accounts: list[Account])
     probes: list[IdorProbe] = []
     seen: set[tuple] = set()
     for point in body_points:
+        if _may_change_state(point):
+            continue
         for attacker in accounts:
             if not attacker.owned_object_ids:
                 continue
@@ -704,6 +731,9 @@ class Coordinator:
                     access_test_id(p)
                     for p in access_plan(target, self.roe, self.roe.accounts, self.discovery).probes
                 ]
+                every += [
+                    mass_test_id(p) for p in mass_plan(target, self.roe, self.roe.accounts).probes
+                ]
             if reviewed is not None:
                 every += discovered_test_ids(
                     reviewed, self.roe.accounts, real_browser, self.roe.access_rules
@@ -758,14 +788,16 @@ class Coordinator:
                 usable_accounts=len(accounts),
             )
 
-        def guarded(detect, stage: str, url: str, param: str) -> list[Finding]:
+        def guarded(
+            detect, stage: str, url: str, param: str, policy: ConsensusPolicy | None = None
+        ) -> list[Finding]:
             if stopped():
                 not_tested["count"] += 1
                 return []
             # One unreachable point must not abort the run or lose the report:
             # record the network failure and move on to the next point.
             try:
-                return run_with_consensus(detect, self.consensus)
+                return run_with_consensus(detect, policy or self.consensus)
             except TransportError as exc:
                 self.audit.record("worker_error", stage=stage, url=url, param=param, error=str(exc))
                 errors.append(f"{stage} {url} [{param}]: {exc}")
@@ -902,7 +934,7 @@ class Coordinator:
         body_all = body_idor_probes(body_points, accounts)
         json_all = json_idor_probes(json_points, accounts)
         access_notes = idor_notes(own_idor + query_all + path_all + body_all + json_all, rules)
-        access_notes += query_idor_notes(crawl_query, accounts)
+        access_notes += discovered_idor_notes(found, accounts)
         probes = [
             p
             for p in permitted_idor_probes(own_idor, rules)
@@ -1071,6 +1103,60 @@ class Coordinator:
 
             findings.extend(guarded(detect_xss, "xss", xp.url, xp.param))
 
+        # Mass assignment: the only stage that changes data, so it needs both an
+        # entry in the RoE and ``allow_destructive``. It runs last: a value that
+        # could not be put back must not distort the other stages.
+        mass = mass_plan(target, self.roe, accounts)
+        mass_probes = [p for p in mass.probes if approved(mass_test_id(p))]
+        mass_cells: list[MassCell] = []
+        restore_by_hand: list[str] = []
+        # Accounts left with a changed value: with a role it should not have, an
+        # account may be allowed to set other fields, which would prove nothing.
+        altered: set[str] = set()
+        self.audit.record(
+            "stage", name="mass", planned=len(mass_probes), not_testable=len(mass.notes)
+        )
+        for mass_probe in mass_probes:
+            mass_cell = MassCell(mass_probe.url, mass_probe.field, mass_probe.account.name)
+            mass_cells.append(mass_cell)
+            if mass_probe.account.name in altered:
+                mass_cell.detail = "an earlier value of this account could not be restored"
+                errors.append(f"mass {mass_probe.url} [{mass_probe.field}]: {mass_cell.detail}")
+                continue
+
+            def detect_mass(
+                probe: MassAssignmentProbe = mass_probe, cell: MassCell = mass_cell
+            ) -> list[Finding]:
+                worker = MassAssignmentAgent()
+                who = {"url": probe.url, "param": probe.field, "attacker": probe.account.name}
+                self.audit.record(
+                    "worker_spawn", objective=MassAssignmentAgent.objective, role=worker.role, **who
+                )
+                # Stands if a request fails half-way; ``guarded`` records why.
+                cell.outcome, cell.detail = "not concluded", "a request failed (see the errors)"
+                try:
+                    found = worker.run_probe(ctx, probe)
+                finally:
+                    if worker.restore_by_hand:
+                        altered.add(probe.account.name)
+                        restore_by_hand.append(worker.restore_by_hand)
+                        errors.append(f"NOT RESTORED: {worker.restore_by_hand}")
+                self.audit.record("worker_done", findings=len(found), **who)
+                cell.outcome = (
+                    PROVEN if found else "not concluded" if worker.inconclusive else REFUSED
+                )
+                cell.detail = worker.inconclusive
+                if worker.also_changed:
+                    also = f"also different afterwards: {', '.join(worker.also_changed)}"
+                    cell.detail = "; ".join(filter(None, (cell.detail, also)))
+                return found
+
+            # One run whatever ``consensus_runs`` says: data is not changed again
+            # for the sake of a vote.
+            findings.extend(
+                guarded(detect_mass, "mass", mass_probe.url, mass_probe.field, ConsensusPolicy())
+            )
+
         if hasattr(self.browser, "close"):
             self.browser.close()
 
@@ -1125,6 +1211,8 @@ class Coordinator:
             idor_body_probes=idor_body_tested,
             idor_json_probes=idor_json_tested,
             access_probes=len(cells) if exploitation else 0,
+            mass_probes=len(mass_cells) if exploitation else 0,
+            not_restored=len(restore_by_hand),
             xss_points=tested[2],
             xss_body_points=xss_body_tested,
             accounts_logged_in=logged_in,
@@ -1154,6 +1242,9 @@ class Coordinator:
             idor_json_probes_tested=idor_json_tested,
             access_cells=cells if exploitation else [],
             access_notes=access_notes if exploitation else [],
+            mass_cells=mass_cells if exploitation else [],
+            mass_notes=mass.notes if exploitation else [],
+            restore_by_hand=restore_by_hand,
             xss_points_tested=tested[2],
             xss_body_points_tested=xss_body_tested,
             crawled_pages=crawled_pages,

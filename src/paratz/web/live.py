@@ -16,13 +16,26 @@ from __future__ import annotations
 
 from typing import Any
 
-STAGES = [("sqli", "SQLi"), ("idor", "IDOR"), ("access", "Roles"), ("xss", "XSS")]
-VULN_STAGE = {"sql_injection": "sqli", "idor": "idor", "access": "access", "reflected_xss": "xss"}
+STAGES = [
+    ("sqli", "SQLi"),
+    ("idor", "IDOR"),
+    ("access", "Roles"),
+    ("xss", "XSS"),
+    ("mass", "Mass assignment"),
+]
+VULN_STAGE = {
+    "sql_injection": "sqli",
+    "idor": "idor",
+    "access": "access",
+    "reflected_xss": "xss",
+    "mass_assignment": "mass",
+}
 OBJECTIVE_STAGE = {
     "SQL injection": "sqli",
     "IDOR": "idor",
     "privilege escalation": "access",
     "XSS": "xss",
+    "mass assignment": "mass",
 }
 MAX_WORKERS = 8
 MAX_LISTED = 50
