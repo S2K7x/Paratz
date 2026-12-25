@@ -149,7 +149,11 @@ def _findings_from_sarif(path: Path) -> list[FindingSummary]:
         rule_id = str(res.get("ruleId", ""))
         rule = rules.get(rule_id) or {}
         try:
-            target = res["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+            # Files written before v0.6 have the URL only in the location.
+            target = (
+                props.get("target")
+                or res["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+            )
         except (KeyError, IndexError, TypeError):
             target = ""
         findings.append(

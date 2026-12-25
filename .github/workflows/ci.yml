@@ -29,3 +29,43 @@ jobs:
       - run: pipx install ruff==0.17.6  # pinned: format --check must not drift with releases
       - run: ruff check src tests
       - run: ruff format --check src tests
+
+  # The action itself, end to end, against the vulnerable fixture on this runner.
+  action:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the fixture and write its rules of engagement
+        run: |
+          python3 tests/fixtures/serve.py 8099 &
+          curl --silent --fail --retry 10 --retry-connrefused --output /dev/null "http://127.0.0.1:8099/safe?id=1"
+          echo '{"authorized_by": "Paratz CI", "scope": {"allowed_hosts": ["127.0.0.1"]}, "max_requests_per_second": 50}' > ci.roe.json
+      - id: vulnerable
+        uses: ./
+        continue-on-error: true
+        with:
+          target: http://127.0.0.1:8099/item?id=1
+          roe: ci.roe.json
+      - id: safe
+        uses: ./
+        with:
+          target: http://127.0.0.1:8099/safe?id=1
+          roe: ci.roe.json
+      - id: refused
+        uses: ./
+        continue-on-error: true
+        with:
+          target: http://out-of-scope.invalid/
+          roe: ci.roe.json
+      - name: Check the outcomes
+        env:
+          VULNERABLE: ${{ steps.vulnerable.outcome }} ${{ steps.vulnerable.outputs.exit-code }} ${{ steps.vulnerable.outputs.proven }}
+          SAFE: ${{ steps.safe.outcome }} ${{ steps.safe.outputs.exit-code }} ${{ steps.safe.outputs.proven }}
+          REFUSED: ${{ steps.refused.outcome }} ${{ steps.refused.outputs.exit-code }} ${{ steps.refused.outputs.status }}
+          SARIF: ${{ steps.vulnerable.outputs.sarif }}
+        run: |
+          echo "$VULNERABLE / $SAFE / $REFUSED"
+          test "$VULNERABLE" = "failure 1 1"
+          test "$SAFE" = "success 0 0"
+          test "$REFUSED" = "failure 3 refused"
+          grep -q CWE-89 "$SARIF"

@@ -1,0 +1,78 @@
+name: Paratz scan
+description: >-
+  Scan a web application you are authorized to test, fail the job on proven
+  vulnerabilities, and optionally upload them to code scanning.
+
+inputs:
+  target:
+    description: URL to scan. It must be in the scope of the rules of engagement.
+    required: true
+  roe:
+    description: Rules of engagement file (who authorized the test, and the scope).
+    default: paratz.roe.json
+  openapi:
+    description: Local OpenAPI 3.x / Swagger 2.0 JSON files to test, one per line.
+    default: ""
+  fail-on:
+    description: Fail when a proven finding reaches this severity (info, low, medium, high, critical).
+    default: high
+  out-dir:
+    description: Where to write the report, the SARIF file and the audit log. Default, a temporary folder.
+    default: ""
+  upload-sarif:
+    description: >-
+      "true" uploads the findings to GitHub code scanning. The job needs the
+      permission `security-events: write`.
+    default: "false"
+
+outputs:
+  exit-code:
+    description: "0 passed, 1 severity gate reached, 2 invalid input, 3 target refused, 4 scan incomplete."
+    value: ${{ steps.scan.outputs.exit-code }}
+  status:
+    description: "complete, incomplete, map-only, refused, interrupted or not-run."
+    value: ${{ steps.scan.outputs.status }}
+  proven:
+    description: Number of proven findings.
+    value: ${{ steps.scan.outputs.proven }}
+  report:
+    description: Path of the Markdown report (empty when nothing was scanned).
+    value: ${{ steps.scan.outputs.report }}
+  sarif:
+    description: Path of the SARIF file (empty when nothing was scanned).
+    value: ${{ steps.scan.outputs.sarif }}
+
+runs:
+  using: composite
+  steps:
+    - id: python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.13"
+        update-environment: false # leave the caller's Python alone
+
+    # Inputs go through the environment, never into the script text. Paratz needs
+    # only the standard library, so nothing is installed. `-P` keeps the working
+    # directory (the caller's checkout) off the import path.
+    - id: scan
+      shell: bash
+      env:
+        PARATZ_PYTHON: ${{ steps.python.outputs.python-path }}
+        INPUT_TARGET: ${{ inputs.target }}
+        INPUT_ROE: ${{ inputs.roe }}
+        INPUT_OPENAPI: ${{ inputs.openapi }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_OUT_DIR: ${{ inputs.out-dir || format('{0}/paratz-{1}', runner.temp, github.action) }}
+      run: PYTHONPATH="$GITHUB_ACTION_PATH/src" "$PARATZ_PYTHON" -P -m paratz.ci
+
+    - if: inputs.upload-sarif == 'true' && steps.scan.outputs.upload == 'true'
+      uses: github/codeql-action/upload-sarif@v4
+      with:
+        sarif_file: ${{ steps.scan.outputs.sarif }}
+        category: paratz
+
+    # Last, so that the findings that fail the job are uploaded first.
+    - shell: bash
+      env:
+        CODE: ${{ steps.scan.outputs.exit-code }}
+      run: exit "${CODE:-4}"

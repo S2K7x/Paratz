@@ -273,7 +273,7 @@ def tips(
             Tip(
                 "ci-gate",
                 "info",
-                "Run Paratz in CI: 'paratz scan' exits 1 when a proven finding reaches --fail-on (default: high), and findings.sarif uploads to code scanning.",
+                "Run Paratz in CI with the GitHub Action (see the README), or any other CI: 'paratz scan' exits 1 when a proven finding reaches --fail-on (default: high), and findings.sarif uploads to code scanning.",
                 "paratz scan ... --fail-on medium",
             )
         )

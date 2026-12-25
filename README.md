@@ -38,6 +38,55 @@ they become relevant (a refused or incomplete scan, several scans sharing a
 folder, running in CI). In the terminal, one short tip may follow a scan; set
 `PARATZ_NO_TIPS=1` to turn them off (they are always off when `CI` is set).
 
+### GitHub Action
+
+The repository is also an action. It runs `paratz scan`, fails the job when a
+proven finding reaches `fail-on`, and can send the findings to code scanning:
+
+```yaml
+name: Paratz
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 3 * * 1"
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write   # only for upload-sarif
+    steps:
+      - uses: actions/checkout@v4
+      - uses: S2K7x/Paratz@main   # better: pin a commit SHA
+        env:
+          PARATZ_ALICE_PASSWORD: ${{ secrets.PARATZ_ALICE_PASSWORD }}   # see fields_from_env
+        with:
+          target: https://staging.example.com/
+          roe: paratz.roe.json
+          fail-on: high
+          upload-sarif: "true"
+```
+
+- **The rules of engagement stay the authorization.** The file must be in the
+  checkout (keep secrets out of it, use `fields_from_env`), and a target outside
+  its scope fails the job. `target` never widens the scope. Whoever can change
+  that file or the workflow can change what is scanned, so review such changes,
+  and do not run this on pull requests from people you do not trust.
+- Other inputs: `openapi` (JSON files, one per line) and `out-dir`. Outputs:
+  `exit-code`, `status`, `proven`, `report` and `sarif` (paths).
+- The job also fails when the scan is refused (3) or incomplete (4). Only a scan
+  that ran to its end and tested something is uploaded, because code scanning
+  closes every alert that a new upload does not list. A closed alert means "not
+  proven in the last scan", which is not a proof that it is fixed.
+- **Logs and artifacts of a public repository are public.** The job summary has
+  counts only, but the log can show URLs that failed. The report is not uploaded;
+  if you add that step yourself, remember that it describes how to exploit each
+  flaw, and never upload `audit.jsonl` from a public repository.
+- XSS is not tested (the action installs no browser), and no AI model is used.
+- In code scanning, a finding is filed under the URL's path, such as `api/users`.
+  That is not a file in your repository, so no source code is shown.
+
 ### Launching a scan from the browser
 
 The **New scan** screen (`#/new`) launches the same scan as `paratz scan`. It
@@ -336,7 +385,7 @@ market, legal, and the merge matrix). Start with
 ## Code layout
 
 ```
-src/paratz/        core package (coordinator, scope, roe, findings, sarif, audit, http, openapi, graphql)
+src/paratz/        core package (coordinator, scope, roe, findings, sarif, audit, http, openapi, graphql, ci)
   llm/             model-agnostic provider interface: per-task routing (head vs
                    workers), LiteLLM backend, offline stub, config/env builder
   sandbox/         isolated tool execution (+ safe no-op)
@@ -345,6 +394,7 @@ src/paratz/        core package (coordinator, scope, roe, findings, sarif, audit
   browser/         headless-browser probes: XSS proof + JS-aware crawl (playwright + offline stand-in)
   knowledge/       cited methodology briefs that ground the model (sqli, idor, xss)
 tests/             standard-library unit tests (+ in-process vulnerable fixture)
+action.yml         GitHub Action around `paratz scan`
 docs/              PRD, architecture, ADRs, threat model, plan
 ```
 

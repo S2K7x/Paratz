@@ -93,6 +93,10 @@ Rationale and sources are in `research/03-architecture-and-techniques.md` and
   with no API key. See `llm/config.py` (`build_provider`).
 - **Scope / RoE** (`scope.py`, `roe.py`): deny-by-default authorization enforced
   in code.
+- **GitHub Action** (`action.yml`, `ci.py`, v0.6): a thin composite action; the
+  logic is Python so the suite can test it. The scan step always succeeds, the
+  SARIF upload follows, and the last step fails the job. Only a completed scan that
+  tested something is uploaded, because code scanning closes unlisted alerts.
 - **Findings / SARIF / report / audit** (`findings.py`, `sarif.py`,
   `report.py`, `audit.py`).
 

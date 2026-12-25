@@ -6,6 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **GitHub Action (v0.6 slice 1)**. `uses: S2K7x/Paratz@<ref>` runs `paratz scan`
+  on a target in the scope of the checked-in rules of engagement, fails the job at
+  the `fail-on` severity, writes a job summary with counts only, and with
+  `upload-sarif: "true"` sends the findings to code scanning before it fails the
+  job. A scan that was refused, cut short or tested nothing is not uploaded, since
+  that would close alerts nobody re-tested. Output that comes from the target
+  cannot issue workflow commands. XSS is not tested there (no browser yet).
+
+### Fixed
+- **`findings.sarif` is now shaped for code scanning.** Locations were `https://`
+  URLs, which code scanning does not accept; they are now the URL's path, with the
+  full URL in `properties.target`. Findings also carry a fingerprint that stays the
+  same between scans and hosts, and rules a `security-severity` and a help text.
+
 ## [0.5.0] - 2026-12-25
 
 Phase 6 **v0.5 — API engine**: OpenAPI import, the authorization matrix, IDOR on

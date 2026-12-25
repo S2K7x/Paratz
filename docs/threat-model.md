@@ -21,6 +21,7 @@ Paratz looks for in targets.)
 | T6 | Supply-chain compromise of Paratz or its deps | Minimal deps; pinned/locked deps; signed releases + SBOM + SLSA at 1.0; dependency scanning in CI. *(planned)* |
 | T7 | Runaway cost / infinite loops | Per-run budgets, rate limits, hard tool-call limits (PentAGI-style), kill switch. *(RoE carries rate limit; enforcement later)* |
 | T8 | Weakened safety controls by a fork/contributor | Controls documented as invariants; CODEOWNERS/review on safety modules; tests assert deny-by-default. **(scope tests: done)** |
+| T9 | A CI job is hijacked or leaks (target text read as a workflow command, an input pasted into a script, a module planted in the checkout, flaws shown in a public log) | Workflow commands are off while the scan prints; inputs travel as environment variables; the checkout is not on the import path; the summary has counts only and the report is never uploaded. **(done)** Who may edit the workflow and the RoE is up to the repository's review rules. |
 
 ## Invariants (must always hold)
 - No target is touched unless it passes the in-code scope check.
