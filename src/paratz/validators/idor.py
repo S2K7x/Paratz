@@ -46,6 +46,8 @@ require the behaviour to be reproducible before it is believed.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from ..findings import Evidence
 from ..http import HttpClient, HttpResponse, RequestSpec
 from .base import ValidationResult
@@ -128,7 +130,7 @@ class IdorValidator:
         # Control: content anyone can read without logging in is not the victim's.
         anonymous = spec.send(http, victim_value)
         if _same(anonymous, victim_self) or (private_text and private_text in anonymous.body):
-            return negative
+            return replace(negative, inconclusive="the object is returned without logging in too")
 
         # Reproduce once: a real authorization flaw behaves the same way again.
         attacker_cross_again = spec.send(http, victim_value, attacker_headers)

@@ -54,7 +54,16 @@ from urllib.parse import parse_qsl, urldefrag, urlencode, urljoin, urlsplit
 
 from .audit import AuditLog
 from .browser.base import BrowserProbe, CapturedRequest
+from .graphql import GraphqlSchema
 from .http import HttpClient, TransportError
+
+# Names that suggest a request changes something or ends the session. Tests that
+# carry an account's session leave such discovered requests out.
+STATE_CHANGING = re.compile(
+    r"delete|remove|destroy|erase|purge|revoke|cancel|disable|deactivate|unsubscribe|reset"
+    r"|log[-_ ]?(?:out|off)|sign[-_ ]?(?:out|off)",
+    re.IGNORECASE,
+)
 
 # A scope check: True when a full URL is inside the authorized target.
 Authorize = Callable[[str], bool]
@@ -151,6 +160,9 @@ class CrawlResult:
     declared_gets: list[str] = field(default_factory=list)
     spec_operations: int = 0
     spec_skipped: list[str] = field(default_factory=list)  # "GET /x: reason"
+    # GraphQL endpoints named in the RoE (v0.5), and those that could not be read.
+    graphql: list[GraphqlSchema] = field(default_factory=list)
+    graphql_notes: list[str] = field(default_factory=list)
 
     def input_points(self) -> list[tuple[str, str, str]]:
         """``(url, param, baseline_value)`` triples this crawl turned up.

@@ -843,7 +843,7 @@ function initPlan() {
 
 // ---- live run -------------------------------------------------------------
 // Everything shown here comes from the scan's audit log (see web/live.py).
-const STAGE_LABEL = { sqli: "SQLi", idor: "IDOR", access: "Roles", xss: "XSS", mass: "Mass assignment" };
+const STAGE_LABEL = { sqli: "SQLi", idor: "IDOR", access: "Roles", graphql: "GraphQL", xss: "XSS", mass: "Mass assignment" };
 
 function shortUrl(u) {
   try { const x = new URL(u); return `${x.pathname}${x.search}`; } catch (_) { return u || ""; }
@@ -857,6 +857,7 @@ function pointText(v) {
   if (v.location === "form") s = `POST ${path} · ${v.param}`;
   else if (v.location === "json") s = `POST ${path} (JSON) · ${v.param}`;
   else if (v.location === "path") s = `${path} [${v.param}]`;
+  else if (v.location === "graphql") s = `${path} · ${v.param}`;
   else if (v.location === "login") s = `${v.attacker} @ ${path}`;
   if (v.attacker && v.victim) s += ` · ${v.attacker} → ${v.victim}`;
   return s;
@@ -882,7 +883,7 @@ function renderCoverage(live, running) {
     const seg = el("div", { cls: "seg" }, Array.from({ length: 10 }, (_, i) => el("i", { cls: i < filled ? "f" : "" })));
     let pc;
     if (planned === null) pc = running ? "waiting" : "not run";
-    else if (planned === 0) pc = live.plan_approved ? "not in plan" : s.name === "idor" ? "needs 2 accounts" : s.name === "access" ? "needs access rules" : s.name === "mass" ? "needs opt-in" : "nothing to test";
+    else if (planned === 0) pc = live.plan_approved ? "not in plan" : s.name === "idor" ? "needs 2 accounts" : s.name === "access" ? "needs access rules" : s.name === "graphql" ? "needs a GraphQL endpoint" : s.name === "mass" ? "needs opt-in" : "nothing to test";
     else pc = `${s.tested}/${planned}`;
     if (s.skipped && s.skipped === s.tested && planned) pc = "skipped";
     const row = el("div", { cls: `cov ${planned ? "" : "idle"}` }, [

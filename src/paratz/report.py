@@ -211,6 +211,26 @@ def to_markdown(result: RunResult) -> str:
             lines.append("")
         if result.access_notes:
             lines += ["Not tested:", "", *[f"- {n}" for n in result.access_notes], ""]
+    if result.graphql_cells or result.graphql_notes:
+        lines += ["## GraphQL authorization", ""]
+        if result.graphql_cells:
+            lines += [
+                (
+                    "Only `query` operations were sent. *Not concluded* is neither a finding nor "
+                    "a pass: check it by hand."
+                ),
+                "",
+                "| Query or field | Read by | Result |",
+                "|---|---|---|",
+                *[
+                    f"| `{_cell(c.what)}` | {_cell(c.who)} | "
+                    f"{_cell(c.outcome + (f': {c.detail}' if c.detail else ''))} |"
+                    for c in result.graphql_cells
+                ],
+                "",
+            ]
+        if result.graphql_notes:
+            lines += ["Not tested:", "", *[f"- {_cell(n)}" for n in result.graphql_notes], ""]
     if result.spec_skipped:
         lines += [
             "## API operations and inputs not tested",

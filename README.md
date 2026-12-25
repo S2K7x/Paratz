@@ -6,9 +6,10 @@ each one with a reproducible proof of concept, and help fix it. It is built by
 **merging the best ideas and code from existing projects** rather than
 reinventing the wheel.
 
-> Status: early build. **v0.1 skeleton** is in place and runs offline (no API
-> key, no Docker). It performs mapping only and ships **no real exploitation
-> yet** — exploitation lands in later versions per the plan.
+> Status: early build, **v0.5**. It proves SQL injection, IDOR, reflected XSS,
+> privilege escalation, mass assignment and GraphQL authorization flaws, and runs
+> offline (no API key, no Docker). So far it is tested against its own fixtures
+> only; a baseline on public vulnerable apps is still open.
 
 The project language is **English**.
 
@@ -53,7 +54,8 @@ log.
 
 If the target URL carries no parameters (or you want the rest of the app),
 click **Discover inputs** first. Paratz runs the same read-only crawl as
-`paratz scan`: GET requests only, each URL checked against your scope, bounded,
+`paratz scan`: GET requests only (plus one introspection query per GraphQL
+endpoint you name without a schema file), each URL checked against your scope, bounded,
 written to `plan-discovery.audit.jsonl` in the runs directory. Every link
 parameter, form field, JSON field and REST-style path id it finds becomes its
 own row, per test class and account pair. The scan then reuses that reviewed
@@ -167,6 +169,38 @@ ids and body fields (`/item/1/delete`, a form with `action=delete`). The report
 lists what was left out. The check only looks at names, and it does not apply to
 parameters in the target URL itself. Path ids, body fields and those parameters
 need no `private_text`.
+
+### GraphQL: who can read which object and field?
+
+A GraphQL API is one URL, so name it, and say which fields are reserved:
+
+```json
+{
+  "graphql": [
+    {"path": "/graphql", "restricted_fields": {"User.salary": ["admin"], "Query.auditLog": ["admin"]}}
+  ]
+}
+```
+
+Paratz asks the endpoint for its schema with one introspection query, without
+credentials. If introspection is off, save its JSON result elsewhere and add
+`"schema": "schema.json"` (relative to the rules file; SDL is not supported).
+
+- **Objects.** For each query that takes an object id (`order(id: ID!)`), one
+  account asks for another's objects. As with query parameters, the owner needs
+  `owned_object_ids` and a `private_text`; the finding names the field that leaks.
+- **Fields.** `restricted_fields` lists the only roles meant to read
+  `Type.field`. Every other declared role, and a request without credentials,
+  reads it through up to four query paths. A finding needs the same value on the
+  same object as the allowed role gets, twice, so a masked value does not count.
+  The rule covers an account's own record too: leave a field out if users may
+  see their own value.
+
+Only `query` operations are sent, never a mutation. Queries whose name suggests a
+change (`deleteUser`) are skipped. **Queries run with the accounts' sessions,
+including the allowed role's**, so if a query changes something in your API,
+do not name the endpoint. The report lists what was not tested: queries that need
+other arguments, unions, and rules no query reaches.
 
 ### Mass assignment: can a user promote itself? (changes data)
 
@@ -302,12 +336,12 @@ market, legal, and the merge matrix). Start with
 ## Code layout
 
 ```
-src/paratz/        core package (coordinator, scope, roe, findings, sarif, audit, http, openapi)
+src/paratz/        core package (coordinator, scope, roe, findings, sarif, audit, http, openapi, graphql)
   llm/             model-agnostic provider interface: per-task routing (head vs
                    workers), LiteLLM backend, offline stub, config/env builder
   sandbox/         isolated tool execution (+ safe no-op)
-  agents/          worker agents (mapper, sqli, idor, access, xss)
-  validators/      deterministic prove-before-report checks (sqli, idor, access, xss)
+  agents/          worker agents (mapper, sqli, idor, access, graphql, xss, massassign)
+  validators/      deterministic prove-before-report checks (sqli, idor, access, graphql, xss, massassign)
   browser/         headless-browser probes: XSS proof + JS-aware crawl (playwright + offline stand-in)
   knowledge/       cited methodology briefs that ground the model (sqli, idor, xss)
 tests/             standard-library unit tests (+ in-process vulnerable fixture)

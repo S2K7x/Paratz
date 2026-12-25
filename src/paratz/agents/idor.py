@@ -35,7 +35,7 @@ class IdorProbe:
     # JSON points carry the reference in one field of an ``application/json``
     # object body (a discovered form declaring ``enctype="application/json"``),
     # the shape an API behind a single-page app accepts.
-    location: str = "query"  # "query" | "path" | "form" | "json"
+    location: str = "query"  # "query" | "path" | "form" | "json" | "graphql"
     # For a path point, which path segment of ``url`` the reference occupies.
     segment_index: int | None = None
     # For a form or JSON point, the form's other fields, replayed with every probe so the
@@ -65,12 +65,19 @@ def _signature(probe: IdorProbe) -> str:
         return f"idor:{probe.url}:body:{probe.param}"
     if probe.location == "json":
         return f"idor:{probe.url}:json:{probe.param}"
+    if probe.location == "graphql":
+        return f"idor:{probe.url}:graphql:{probe.param}"
     return f"idor:{probe.url}:{probe.param}"
 
 
 class IdorAgent(Agent):
     objective = "prove or refute an IDOR between two accounts at one object reference"
     role = Role.worker("idor")
+    vuln_class = IdorValidator.vuln_class  # the stage its audit records belong to
+
+    def __init__(self) -> None:
+        # Why the last experiment could not decide, if it could not.
+        self.inconclusive = ""
 
     def run(self, ctx: AgentContext, target: str) -> dict:
         raise NotImplementedError("IdorAgent.run_probe is the entry point; see Coordinator")
@@ -109,7 +116,7 @@ class IdorAgent(Agent):
         )
         ctx.audit.record(
             "validate",
-            vuln_class=validator.vuln_class,
+            vuln_class=self.vuln_class,
             url=probe.url,
             param=probe.param,
             location=probe.location,
@@ -118,6 +125,7 @@ class IdorAgent(Agent):
             confirmed=result.confirmed,
             technique=result.technique,
         )
+        self.inconclusive = result.inconclusive
         if not result.confirmed:
             return []
 
@@ -127,6 +135,8 @@ class IdorAgent(Agent):
             where = f"body field '{probe.param}'"
         elif probe.location == "json":
             where = f"JSON body field '{probe.param}'"
+        elif probe.location == "graphql":
+            where = f"GraphQL query '{probe.param}'"
         else:
             where = f"parameter '{probe.param}'"
         finding = Finding(

@@ -41,6 +41,8 @@ from .coordinator import (
     test_id,
 )
 from .discovery import Crawler, CrawlResult
+from .graphql import GraphqlError, import_graphql, load_schema_file
+from .graphql_plan import field_test_id, graphql_plan, object_test_id
 from .http import HttpClient
 from .massassign import mass_plan, mass_test_id
 from .openapi import SpecError, import_spec
@@ -83,6 +85,12 @@ CLASSES = {
         "unless your rule names a text only the restricted page has",
         "impact": "read-only requests",
     },
+    "graphql": {
+        "label": "GraphQL authorization",
+        "validator": "another account gets the owner's private text, or a role your rules "
+        "leave out gets the same field value as an allowed role",
+        "impact": "query operations only, never a mutation",
+    },
     "xss": {
         "label": "Reflected XSS",
         "validator": "the payload must execute in a headless browser",
@@ -117,7 +125,8 @@ def discover_for_plan(
 
     The same ``Crawler`` a ``paratz scan`` runs — GET only, every URL checked
     against the RoE scope before it is fetched, bounded — seeded with the
-    target. It attacks nothing; it only finds inputs for the user to review.
+    target. The one POST is the introspection query to a GraphQL endpoint the RoE
+    names without a ``schema`` file. It attacks nothing; it only finds inputs for the user to review.
     Refused when the target is out of scope or the impact level is ``off``
     (which promises no traffic at all).
     """
@@ -140,6 +149,12 @@ def discover_for_plan(
             import_spec(declared, spec, target, roe.scope.is_authorized, audit)
         except SpecError as exc:
             raise DiscoveryRefused(str(exc)) from exc
+    for rule in roe.graphql:
+        try:
+            if rule.schema:
+                load_schema_file(rule.schema)
+        except GraphqlError as exc:
+            raise DiscoveryRefused(str(exc)) from exc
     crawl = Crawler(
         http=http, authorize=roe.scope.is_authorized, audit=audit, browser=browser
     ).crawl([target])
@@ -147,6 +162,7 @@ def discover_for_plan(
     crawl.declared_gets = declared.declared_gets
     crawl.spec_operations = declared.spec_operations
     crawl.spec_skipped = declared.spec_skipped
+    crawl.graphql_notes += import_graphql(crawl, roe, target, http, roe.scope.is_authorized, audit)
     audit.record(
         "plan_discovery_end",
         target=target,
@@ -172,7 +188,7 @@ class PlannedTest:
     attacker: str | None = None
     victim: str | None = None
     # Where the input lives: "target" (a parameter of the target URL) or, for a
-    # discovered one, "query" | "form" | "json" | "path"; "login" for a
+    # discovered one, "query" | "form" | "json" | "path" | "graphql"; "login" for a
     # login, "page" for a whole page (authorization matrix).
     location: str = "target"
 
@@ -376,6 +392,57 @@ def build_plan(
                 note="cannot be tested as declared",
             )
         )
+
+    gql = graphql_plan(roe, roe.accounts, discovery if exploit else None)
+    seen_objects: set[str] = set()
+    for check in gql.objects:
+        tid = object_test_id(check)
+        if tid in seen_objects:
+            continue
+        seen_objects.add(tid)
+        plan.append(
+            item(
+                "graphql",
+                id=tid,
+                url=check.url,
+                param=check.param,
+                attacker=check.attacker.name,
+                victim=check.victim.name,
+                why=f"The query '{check.param}' takes an object id: account "
+                f"'{check.attacker.name}' asks for objects owned by '{check.victim.name}'. "
+                "Proven only if the reply contains that account's private text.",
+                location="graphql",
+            )
+        )
+    for read in gql.fields:
+        plan.append(
+            item(
+                "graphql",
+                id=field_test_id(read),
+                url=read.url,
+                param=read.name,
+                attacker=read.actor.name,
+                victim=read.privileged.name,
+                why=f"Your rules do not give the role '{read.actor.role}' the field "
+                f"'{read.name}': it is read "
+                + ("without credentials" if read.is_anonymous else f"as '{read.actor.name}'")
+                + f", compared with '{read.privileged.name}' (role '{read.privileged.role}').",
+                location="graphql",
+            )
+        )
+    for note in gql.notes if exploit else ["impact level off: the schema is not read"]:
+        if roe.graphql:
+            plan.append(
+                item(
+                    "graphql",
+                    id=None,
+                    url=target,
+                    param=None,
+                    why=note,
+                    available=False,
+                    note="not tested",
+                )
+            )
 
     xss_note = (
         None

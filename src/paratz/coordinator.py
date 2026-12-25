@@ -17,7 +17,6 @@ prove -> fix -> retest loop.
 from __future__ import annotations
 
 import json
-import re
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -32,6 +31,12 @@ from .access import (
 )
 from .agents.access import AccessAgent, AccessProbe
 from .agents.base import AgentContext
+from .agents.graphql import (
+    GraphqlFieldAgent,
+    GraphqlFieldProbe,
+    GraphqlObjectAgent,
+    GraphqlObjectProbe,
+)
 from .agents.idor import IdorAgent, IdorProbe
 from .agents.mapper import MapperAgent
 from .agents.massassign import MassAssignmentAgent, MassAssignmentProbe
@@ -41,8 +46,11 @@ from .audit import AuditLog
 from .browser.base import BrowserProbe
 from .browser.noop import NoopBrowserProbe
 from .consensus import ConsensusPolicy, dedup, run_with_consensus
-from .discovery import Crawler, CrawlResult
+from .discovery import STATE_CHANGING, Crawler, CrawlResult
 from .findings import Finding, max_severity
+from .graphql import import_graphql
+from .graphql_plan import PROVEN as GRAPHQL_PROVEN
+from .graphql_plan import GraphqlCell, field_test_id, graphql_plan, object_test_id
 from .http import HttpClient, TransportError, UrllibHttpClient
 from .knowledge import IDOR_METHODOLOGY
 from .llm.base import LLMProvider, Message, Role
@@ -91,6 +99,10 @@ class RunResult:
     # account, an endpoint or a rule.
     access_cells: list[AccessCell] = field(default_factory=list)
     access_notes: list[str] = field(default_factory=list)
+    # GraphQL (v0.5): one cell per object check and per restricted field and role,
+    # and what could not be tested.
+    graphql_cells: list[GraphqlCell] = field(default_factory=list)
+    graphql_notes: list[str] = field(default_factory=list)
     # Mass assignment (v0.5): one cell per protected field, what could not be
     # tested, and values that could not be put back and need a human.
     mass_cells: list[MassCell] = field(default_factory=list)
@@ -222,23 +234,15 @@ def idor_probes(
     return probes
 
 
-# Names that suggest a request changes something or ends the session. IDOR probes
-# carry an account's session and another account's object id, so a discovered link
-# like ``/item/1/delete`` or ``/logout?next=/``, or a form posting to
-# ``/orders/cancel``, is reported as not tested instead of being requested.
-_STATE_CHANGING = re.compile(
-    r"delete|remove|destroy|erase|purge|revoke|cancel|disable|deactivate|unsubscribe|reset"
-    r"|log[-_ ]?(?:out|off)|sign[-_ ]?(?:out|off)",
-    re.IGNORECASE,
-)
-
-
+# IDOR probes carry an account's session and another account's object id, so a
+# discovered link like ``/item/1/delete`` or ``/logout?next=/``, or a form posting
+# to ``/orders/cancel``, is reported as not tested instead of being requested.
 def _may_change_state(point: InjectionPoint) -> bool:
     parts = urlsplit(point.url)
     # A form can carry the action in a value: ``action=delete``.
     others = [point.value, *(text for pair in point.siblings.items() for text in pair)]
     return any(
-        _STATE_CHANGING.search(unquote_plus(str(text)))
+        STATE_CHANGING.search(unquote_plus(str(text)))
         for text in (parts.path, parts.query, point.param, *others)
     )
 
@@ -734,6 +738,7 @@ class Coordinator:
                 every += [
                     mass_test_id(p) for p in mass_plan(target, self.roe, self.roe.accounts).probes
                 ]
+                every += graphql_plan(self.roe, self.roe.accounts, self.discovery).ids()
             if reviewed is not None:
                 every += discovered_test_ids(
                     reviewed, self.roe.accounts, real_browser, self.roe.access_rules
@@ -831,6 +836,10 @@ class Coordinator:
                 except SpecError as exc:
                     self.audit.record("openapi_error", file=Path(spec).name, error=str(exc))
                     errors.append(str(exc))
+            if not stopped():
+                errors += import_graphql(
+                    crawl, self.roe, target, self.http, ctx.authorize, self.audit
+                )
             found = discovered_inputs(crawl, all_points)
         elif reviewed is not None:
             crawl = self.discovery
@@ -1037,6 +1046,61 @@ class Coordinator:
                 cell.outcome, cell.detail = "escalation proven", ""
             findings.extend(proven)
 
+        # GraphQL: one account's object asked for by another, and restricted
+        # fields read by roles the rules leave out. Inert without ``graphql``.
+        gql = graphql_plan(self.roe, accounts, crawl)
+        gql_objects = [p for p in gql.objects if approved(object_test_id(p))]
+        gql_fields = [p for p in gql.fields if approved(field_test_id(p))]
+        graphql_cells: list[GraphqlCell] = []
+        self.audit.record(
+            "stage",
+            name="graphql",
+            planned=len(gql_objects) + len(gql_fields),
+            not_testable=len(gql.notes),
+        )
+        for gql_probe in [*gql_objects, *gql_fields]:
+            on_object = isinstance(gql_probe, GraphqlObjectProbe)
+            gql_cell = (
+                GraphqlCell(
+                    gql_probe.url,
+                    gql_probe.param,
+                    f"{gql_probe.attacker.name} reads {gql_probe.victim.name}",
+                )
+                if on_object
+                else GraphqlCell(gql_probe.url, gql_probe.name, gql_probe.actor.role)
+            )
+            graphql_cells.append(gql_cell)
+
+            def detect_graphql(
+                probe: GraphqlObjectProbe | GraphqlFieldProbe = gql_probe,
+                cell: GraphqlCell = gql_cell,
+                on_object: bool = on_object,
+            ) -> list[Finding]:
+                worker = GraphqlObjectAgent() if on_object else GraphqlFieldAgent()
+                who = {
+                    "url": probe.url,
+                    "param": cell.what,
+                    "attacker": (probe.attacker if on_object else probe.actor).name,
+                    "victim": (probe.victim if on_object else probe.privileged).name,
+                }
+                self.audit.record(
+                    "worker_spawn", objective=worker.objective, role=worker.role, **who
+                )
+                found = worker.run_probe(ctx, probe)
+                self.audit.record("worker_done", findings=len(found), **who)
+                # As in the matrix above: an undecided run is not overwritten.
+                if found or worker.inconclusive:
+                    cell.outcome = "not concluded"
+                    cell.detail = worker.inconclusive or "not reproduced by a majority of runs"
+                elif cell.outcome == "not tested":
+                    cell.outcome = "not proven" if on_object else "denied"
+                return found
+
+            proven = guarded(detect_graphql, "graphql", gql_cell.url, gql_cell.what)
+            if proven:
+                gql_cell.outcome, gql_cell.detail = GRAPHQL_PROVEN, ""
+            findings.extend(proven)
+
         # Reflected XSS: one ephemeral worker per injection point, proven by
         # in-browser execution. With the default no-op browser this stage runs
         # but proves nothing; a real browser (browser.build_browser) enables it.
@@ -1211,6 +1275,7 @@ class Coordinator:
             idor_body_probes=idor_body_tested,
             idor_json_probes=idor_json_tested,
             access_probes=len(cells) if exploitation else 0,
+            graphql_probes=len(graphql_cells) if exploitation else 0,
             mass_probes=len(mass_cells) if exploitation else 0,
             not_restored=len(restore_by_hand),
             xss_points=tested[2],
@@ -1242,6 +1307,8 @@ class Coordinator:
             idor_json_probes_tested=idor_json_tested,
             access_cells=cells if exploitation else [],
             access_notes=access_notes if exploitation else [],
+            graphql_cells=graphql_cells if exploitation else [],
+            graphql_notes=gql.notes if exploitation else [],
             mass_cells=mass_cells if exploitation else [],
             mass_notes=mass.notes if exploitation else [],
             restore_by_hand=restore_by_hand,

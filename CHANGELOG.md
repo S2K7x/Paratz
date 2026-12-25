@@ -6,7 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-Phase 6 **v0.5 — API engine**, in progress.
+## [0.5.0] - 2026-12-25
+
+Phase 6 **v0.5 — API engine**: OpenAPI import, the authorization matrix, IDOR on
+discovered query parameters, mass assignment and GraphQL.
 
 ### Added
 - **OpenAPI / Swagger import (v0.5 slice)**. `paratz scan --openapi FILE`
@@ -67,6 +70,21 @@ Phase 6 **v0.5 — API engine**, in progress.
   original value back, also after a network failure or Ctrl-C. A value that could
   not be put back is reported under *Restore by hand*. New `data_write` /
   `data_restore` audit records. See ADR-0009.
+
+- **GraphQL authorization (v0.5 slice 6)**. A `graphql` entry in the rules of
+  engagement names an endpoint. Paratz reads its schema, from a saved
+  introspection result or with one introspection query without credentials, and
+  tests two things. *Objects*: one account asks for another's object through a
+  query with an object-id argument; the existing IDOR validator proves the read
+  (CWE-639) on the one field that holds the owner's `private_text`. *Fields*:
+  `restricted_fields` (`"User.salary": ["admin"]`) are read by every role left out
+  and without credentials; a new `GraphqlFieldValidator` proves a missing check
+  (CWE-862, CWE-306) only when the same object shows the same value as for the
+  allowed role, reproducibly. Up to four query paths to a field are tried. Only
+  `query` operations are sent, never a mutation, and names in a schema that are
+  not plain GraphQL names are dropped, because the target wrote them. Rows in the
+  plan, a stage in the live view, a table in the report, and new
+  `graphql_schema` / `graphql_error` audit records.
 
 ### Changed
 - **IDOR probes on discovered path ids and body fields skip requests that look

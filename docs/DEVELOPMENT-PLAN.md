@@ -18,7 +18,7 @@ Phase 2  Validation (PoC, go/no-go)[next: baseline first]
 Phase 3  Scoping (PRD, MVP)        [done]  -> docs/PRD.md
 Phase 4  Design (arch, ADRs, threat model) [done] -> docs/
 Phase 5  Project setup (repo, CI, governance) [done]
-Phase 6  Iterative build -> MVP (v0.x) [in progress: v0.5]
+Phase 6  Iterative build -> MVP (v0.x) [in progress: v0.6]
 Phase 7  Tests & benchmark bench
 Phase 8  Alpha -> Beta -> RC
 Phase 9  Launch 1.0
@@ -81,7 +81,7 @@ Small increments, each runnable. Order:
 | **v0.2** [done] | Real coordinator + ephemeral workers; SQLi end to end with a deterministic boolean-differential validator; HTTP client (tagged, rate-limited); report. Tested offline against an in-process vulnerable fixture | XBOW (idea), Shannon |
 | **v0.3** [done] | IDOR (A/B accounts) + XSS (headless browser); consensus; dedup | RunSybil, BugBunny, XBOW |
 | **v0.4** [done] | **Discovery & sessions**: crawler (links, forms — **done**; JS routes, captured XHR/fetch calls via the headless browser — **done**); request bodies (form — **done** for SQLi, IDOR and XSS; JSON — **done** for SQLi and IDOR; JSON is not an XSS surface) and path segments (**done** for SQLi, IDOR and XSS) become test inputs for SQLi/XSS/IDOR; scripted login per account (form or JSON, cookie or bearer token) with session refresh — **done**; the threat-model plan covers the new inputs (opt-in read-only discovery crawl at plan time; logins are plan rows) — **done** | Strix, Shannon, RunSybil |
-| v0.5 | **API engine**: OpenAPI/Swagger import — **done**; authorization matrix of N roles × endpoints, proven by a differential validator — horizontal BOLA/IDOR and vertical privilege escalation — **done for `GET`**, including `anonymous` as a tested role; IDOR through discovered query parameters — **done**; mass assignment — **done for `PATCH`**; then GraphQL (introspection, per-field/per-object authorization) | Escape, RunSybil, XBOW |
+| **v0.5** [done] | **API engine**: OpenAPI/Swagger import — **done**; authorization matrix of N roles × endpoints, proven by a differential validator — horizontal BOLA/IDOR and vertical privilege escalation — **done for `GET`**, including `anonymous` as a tested role; IDOR through discovered query parameters — **done**; mass assignment — **done for `PATCH`**; GraphQL (introspection, per-field/per-object authorization) — **done for queries** | Escape, RunSybil, XBOW |
 | v0.6 | GitHub Action, severity gate; fix re-test by replaying the PoC (regression: a fixed finding is re-checked on every later scan) | Shannon, Strix, Cantina |
 | v0.7 | White-box: source analysis + reconciliation with live (e.g. a mapped `/api/users/{id}` is traced to its controller, a missing authorization check becomes a test the validator proves) | Shannon, Aikido |
 | v0.8 | Advanced auth (TOTP/OTP/SSO), memory across runs (endpoints, stack, roles, what was tested) | RunSybil, PentAGI |
@@ -313,7 +313,18 @@ account's own object with `PATCH`, proves the change by a separate read and puts
 the original value back, or says loudly that it could not. The same change
 extends the state-changing name filter of IDOR probes to path ids and body fields.
 
-Known limits, for the next slices: (a) discovered and imported **query**
+Sixth slice shipped: **GraphQL** (`graphql.py`, `graphql_plan.py`). The RoE names
+the endpoint; the schema comes from a file or one introspection query without
+credentials. Per object: the unchanged IDOR validator, on the one field that holds
+the victim's `private_text`, so guarded or changing fields cannot hide a leak.
+Per field: `restricted_fields` says which roles may read `Type.field`, and a role
+that gets the allowed role's value for the same object proves the missing check.
+Mutations are never sent.
+
+**v0.5 shipped (0.5.0).** Proven offline only. Re-scoring on the Phase 2 baseline
+is still blocked, as for v0.4.
+
+Known limits: (a) discovered and imported **query**
 parameters are IDOR probes only against accounts with a `private_text`, and the
 proof is as good as that text. The state-changing filter only looks at names,
 so `denied_paths` remains the real protection; (b) the
@@ -327,7 +338,9 @@ where the rule has a `restricted_text`, and the proof is as good as that text;
 (f) role checks compare whole replies, so a page that differs per
 reader is "not concluded", and `POST` operations are not role-checked; (g) mass
 assignment is tested through `PATCH` with a single-field JSON body only, not
-`PUT`, `POST` or a wrapped body.
+`PUT`, `POST` or a wrapped body; (h) GraphQL: arguments are not tested for SQLi or
+XSS, mutations not at all; queries that need another argument besides one object
+id, unions and Relay's `node(id)` are misses; objects need a `private_text`.
 
 ## Phase 7 — Tests & benchmark bench (continuous from v0.2)
 Unit/integration tests; engine bench (vulnerable lab + 104 XBOW challenges, then
@@ -374,11 +387,11 @@ Announce end of support, final release, archive the repo, point to alternatives.
 1. **Phase 2, step 1**: baseline — scan Juice Shop and crAPI with Paratz v0.3
    and v0.4, write `research/09-baseline.md` with the Phase 7 metrics. Needs
    Docker and a lab network, so it cannot run in the automated daily build.
-2. **Phase 6, v0.5**: API engine. OpenAPI/Swagger import and the `GET`
-   authorization matrix (with `anonymous`), IDOR through discovered query
-   parameters and mass assignment (`PATCH`) are done. Next, sixth and last
-   slice: GraphQL (introspection, then per-field and per-object authorization
-   with the existing validators). Then release 0.5.0.
+2. **Phase 6, v0.6**: GitHub Action and severity gate, then the fix re-test. The
+   gate exists in the CLI (`--fail-on`) and SARIF is written, so the first slice is
+   a composite action around them. Second slice: save each proven finding's
+   requests so that a later scan can replay the proof and say *fixed* or *still
+   there*, without storing sessions or private texts.
 
 Phase 2, step 2 (Strix, Shannon, PentAGI side by side) follows, then confirm
 D4–D7.

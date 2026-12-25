@@ -20,6 +20,7 @@ STAGES = [
     ("sqli", "SQLi"),
     ("idor", "IDOR"),
     ("access", "Roles"),
+    ("graphql", "GraphQL"),
     ("xss", "XSS"),
     ("mass", "Mass assignment"),
 ]
@@ -27,6 +28,7 @@ VULN_STAGE = {
     "sql_injection": "sqli",
     "idor": "idor",
     "access": "access",
+    "graphql": "graphql",
     "reflected_xss": "xss",
     "mass_assignment": "mass",
 }
@@ -34,6 +36,7 @@ OBJECTIVE_STAGE = {
     "SQL injection": "sqli",
     "IDOR": "idor",
     "privilege escalation": "access",
+    "GraphQL": "graphql",
     "XSS": "xss",
     "mass assignment": "mass",
 }

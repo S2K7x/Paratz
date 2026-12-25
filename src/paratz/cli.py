@@ -28,6 +28,8 @@ from pathlib import Path
 from . import __version__
 from .browser import build_browser
 from .findings import Severity, max_severity
+from .graphql import GraphqlError, load_schema_file
+from .graphql_plan import PROVEN as GRAPHQL_PROVEN
 from .llm import build_provider
 from .llm import write_template as write_models_template
 from .massassign import PROVEN
@@ -409,7 +411,10 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     try:
         for spec in roe.api_specs:
             load_spec(spec)
-    except SpecError as exc:
+        for rule in roe.graphql:
+            if rule.schema:
+                load_schema_file(rule.schema)
+    except (SpecError, GraphqlError) as exc:
         print(f"invalid API specification: {exc}", file=sys.stderr)
         return 2
 
@@ -465,6 +470,12 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             f"  authorization matrix: {len(result.access_cells)} role/page checks, "
             f"{proven} escalation(s) proven, "
             f"{undecided + len(result.access_notes)} not decided (see the report)"
+        )
+    if result.graphql_cells or result.graphql_notes:
+        proven = sum(1 for c in result.graphql_cells if c.outcome == GRAPHQL_PROVEN)
+        print(
+            f"  GraphQL: {len(result.graphql_cells)} checks, {proven} proven, "
+            f"{len(result.graphql_notes)} note(s) on what was not tested (see the report)"
         )
     if result.mass_cells or result.mass_notes:
         accepted = sum(1 for c in result.mass_cells if c.outcome == PROVEN)

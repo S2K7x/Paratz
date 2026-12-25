@@ -72,6 +72,12 @@ Rationale and sources are in `research/03-architecture-and-techniques.md` and
   `allow_destructive`. `MassAssignmentValidator` writes one field of the account's
   own object, proves the change by a separate read and restores it. It runs last
   and once. See ADR-0009.
+- **GraphQL** (`graphql.py`, `graphql_plan.py`, v0.5): the first reads a schema
+  (untrusted input: only plain GraphQL names survive) and builds `query`
+  operations; the second turns it and the RoE's `graphql` entries into probes.
+  Object probes reuse `IdorValidator` through `GraphqlSpec`, a `RequestSpec` that
+  compares the data of a reply, because a refusal is an HTTP 200.
+  `GraphqlFieldValidator` compares a restricted field per object between roles.
 - **Validators** (`validators/`): deterministic, non-LLM experiments that
   confirm a candidate is really exploitable — the core trust mechanism.
   `SqliValidator` uses a reproducible boolean-based differential oracle.

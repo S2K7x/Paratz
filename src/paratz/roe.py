@@ -12,6 +12,7 @@ import enum
 import ipaddress
 import json
 import math
+import re
 import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -382,6 +383,56 @@ class MassAssignmentRule:
         )
 
 
+@dataclass
+class GraphqlRule:
+    """A GraphQL endpoint of the target, and the fields it must not show everyone.
+
+    - ``path``: the endpoint, on the target's own origin.
+    - ``schema``: a saved introspection result (JSON). Without it Paratz sends one
+      introspection query, without credentials, when it discovers inputs.
+    - ``restricted_fields``: ``"Type.field"`` -> the only roles meant to read it.
+      Like ``access_rules``, this is the operator's knowledge, never guessed.
+    """
+
+    path: str
+    schema: str = ""
+    restricted_fields: dict[str, list[str]] = field(default_factory=dict)
+
+    @classmethod
+    def from_dict(cls, data: object) -> GraphqlRule:
+        if not isinstance(data, dict):
+            raise ValueError("each entry of 'graphql' must be a JSON object")  # noqa: TRY004
+        path = data.get("path")
+        where = f"graphql {path!r}"
+        unknown = sorted(set(data) - {"path", "schema", "restricted_fields"})
+        if unknown:
+            raise ValueError(f"{where}: unknown setting(s) {', '.join(map(str, unknown))}")
+        if (
+            not isinstance(path, str)
+            or not path.startswith("/")
+            or path.startswith("//")
+            or any(c in path for c in "?#*\\")
+            or not path.isprintable()
+        ):
+            raise ValueError(f"{where}: 'path' must be a plain path that starts with one '/'")
+        fields = data.get("restricted_fields")
+        if fields is None:
+            fields = {}
+        if not isinstance(fields, dict):
+            raise ValueError(f"{where}: 'restricted_fields' must be a JSON object")  # noqa: TRY004
+        restricted: dict[str, list[str]] = {}
+        for name in fields:
+            if not re.fullmatch(r"[_A-Za-z][_0-9A-Za-z]*\.[_A-Za-z][_0-9A-Za-z]*", name):
+                raise ValueError(f"{where}: write restricted fields as 'Type.field', got {name!r}")
+            roles = [r.strip() for r in _string_list(fields, name, where=f"{where}: ")]
+            if not roles or not all(roles) or ANONYMOUS in (r.lower() for r in roles):
+                raise ValueError(
+                    f"{where}: {name!r} must name the roles that may read it, without {ANONYMOUS!r}"
+                )
+            restricted[name] = roles
+        return cls(path, _optional_str(data, "schema", where), restricted)
+
+
 def _own_object_path(path: object, where: str, account: Account) -> None:
     """Refuse a path that may name anything but the account's own object."""
     if not isinstance(path, str) or not path.startswith("/") or path.startswith("//"):
@@ -430,6 +481,8 @@ class RulesOfEngagement:
     # The application's intended access policy, for the authorization matrix.
     # Rules never widen the scope: every URL still passes the check above.
     access_rules: list[AccessRule] = field(default_factory=list)
+    # GraphQL endpoints; only ``query`` operations are ever sent (see graphql.py).
+    graphql: list[GraphqlRule] = field(default_factory=list)
     # Protected fields to try to set on a test account's own object. These tests
     # change data and restore it; inert unless ``allow_destructive`` is true.
     mass_assignment: list[MassAssignmentRule] = field(default_factory=list)
@@ -479,6 +532,9 @@ class RulesOfEngagement:
         mass = data.get("mass_assignment")
         if mass is not None and not isinstance(mass, list):
             raise ValueError("'mass_assignment' must be a list of objects")
+        graphql = data.get("graphql")
+        if graphql is not None and not isinstance(graphql, list):
+            raise ValueError("'graphql' must be a list of objects")
         roe = cls(
             authorized_by=authorized_by,
             scope=scope,
@@ -489,6 +545,7 @@ class RulesOfEngagement:
             accounts=accounts,
             api_specs=_string_list(data, "api_specs", where=""),
             access_rules=[AccessRule.from_dict(r) for r in rules or []],
+            graphql=[GraphqlRule.from_dict(g) for g in graphql or []],
             mass_assignment=[MassAssignmentRule.from_dict(m, accounts) for m in mass or []],
             notes=str(data.get("notes", "")),
         )
@@ -524,6 +581,9 @@ class RulesOfEngagement:
         roe = cls.from_dict(json.loads(text))
         # Relative specification paths are relative to the RoE file.
         roe.api_specs = [str(Path(path).parent / spec) for spec in roe.api_specs]
+        for rule in roe.graphql:
+            if rule.schema:
+                rule.schema = str(Path(path).parent / rule.schema)
         return roe
 
 
