@@ -7,6 +7,15 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **White-box: login and role checks in Flask source (v0.7 slice 2)**. `GET` routes
+  of a source tree now join the authorization matrix where an `access_rules` entry
+  with `roles` covers them, so `/admin/*` also tests admin pages nothing links to.
+  Paratz reads which routes carry a check (decorators, `before_request`, the handler
+  itself) and shows it in the plan and the finding, including a check written above
+  the route decorator, which Flask never applies. The report and the plan list pages
+  without a recognised check that no rule covers; these are suggestions, not findings.
+  **These pages are requested with the allowed account's session.** A route whose
+  name, handler or called functions suggest a change of data is held back and listed.
 - **White-box: routes from Flask source (v0.7 slice 1)**. `paratz scan --source DIR`
   (repeatable), or `source_dirs` in the rules of engagement, parses a local source
   folder without running it. Inputs of routes that the crawl and the API

@@ -12,16 +12,19 @@ already known. The difference has two sides, and both matter:
 Requests stay as careful as elsewhere. URLs are built on the target the user
 named and pass the scope check; only ``GET`` and ``POST`` are used. Because no
 page or person offered these routes, a route whose path, handler or input name
-suggests that it changes data or logs out is left out altogether, and none is
-handed to the authorization matrix, which would request it with a privileged
-session.
+suggests that it changes data or logs out is left out altogether.
+
+``GET`` routes are also handed to the authorization matrix, as
+:class:`~paratz.discovery.SourcePage`s. It tests the ones an access rule of the
+operator covers, and does so with a privileged session. A route is therefore held
+back if its handler, or a function that handler calls, appears to change data.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import replace
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, urldefrag, urlsplit
 
 from .audit import AuditLog
 from .discovery import (
@@ -29,6 +32,7 @@ from .discovery import (
     STATE_CHANGING,
     CrawlResult,
     DeclaredPoint,
+    SourcePage,
     may_change_state,
 )
 from .openapi import FORM_ENCTYPE, MAX_POINTS, _operation_points, _Reader
@@ -181,6 +185,8 @@ def import_source(
     if truncated:
         skipped.append(f"the import stops at {MAX_POINTS} inputs; the rest was left out")
 
+    pages = _pages(routes, reached, crawl, target, authorize)
+
     unexplained = {
         urlsplit(url).path or "/": None
         for url in [*crawl.links, target, *(f.action for f in crawl.forms)]
@@ -190,6 +196,7 @@ def import_source(
     }
     crawl.declared += points
     crawl.source_points += len(points)
+    crawl.source_pages += pages
     crawl.source_operations += operations
     crawl.source_only += only
     crawl.source_skipped += skipped
@@ -202,8 +209,63 @@ def import_source(
         only_in_source=len(only),
         only_live=len(unexplained),
         points=len(points),
+        pages=len(pages),
+        unchecked=sum(1 for p in pages if not p.checks),
         skipped=len(skipped),
     )
+
+
+def _pages(
+    routes: list[SourceRoute],
+    reached: dict[tuple[str, int], str],
+    crawl: CrawlResult,
+    target: str,
+    authorize: Authorize,
+) -> list[SourcePage]:
+    """The ``GET`` routes as pages, for the authorization matrix."""
+    parts = urlsplit(target)
+    origin = f"{parts.scheme}://{parts.netloc}"
+    # Pages the operator named keep their URL, so that none is tested twice.
+    named: dict[int, str] = {}
+    for url in [urldefrag(target)[0], *crawl.declared_gets]:
+        if (route := _route_of(routes, "GET", url)) is not None:
+            named.setdefault(id(route), url)
+    pages: dict[str, SourcePage] = {}
+    for route in routes:
+        if "GET" not in route.methods:
+            continue
+        url = named.get(id(route), "")
+        if not url:
+            _, params = _operation(route, "GET")
+            url, _, _ = _operation_points(
+                _Reader(_OPENAPI), _OPENAPI, {}, "get", origin, route.template, params
+            )
+            # A real id makes a better page than a sample. Any other value from a
+            # link is the target's choice, and must not steer a privileged session.
+            ids = all(
+                s.get("type") == "integer" or s.get("format") == "uuid"
+                for s in route.path_schemas.values()
+            )
+            live = reached.get(("GET", id(route)))
+            if live is not None and ids:
+                url = urlsplit(url)._replace(path=urlsplit(live).path).geturl()
+        if not authorize(url):
+            continue  # listed as out of scope already
+        # Another route may serve this very URL (two applications in the tree, or
+        # '/jobs/test' next to '/jobs/<name>'), so all that match must be harmless.
+        path = unquote(urlsplit(url).path)
+        serving = [r for r in routes if "GET" in r.methods and r.pattern.fullmatch(path)]
+        held_back = next(
+            (f"its handler may change data ({r.writes})" for r in serving if r.writes), ""
+        )
+        if any(STATE_CHANGING.search(r.handler) for r in serving) or may_change_state(
+            url, "", "", {}
+        ):
+            held_back = "its name suggests that it changes data or logs out"
+        pages.setdefault(
+            url, SourcePage(url, route.where, route.checks, route.unapplied, held_back)
+        )
+    return list(pages.values())
 
 
 def _with_live_path(point: DeclaredPoint, live: str) -> DeclaredPoint:

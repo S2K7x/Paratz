@@ -154,6 +154,28 @@ class DeclaredPoint:
 
 
 @dataclass
+class SourcePage:
+    """A ``GET`` route of the source code, as a concrete page (v0.7).
+
+    An access rule decides whether a role is tested against it. ``checks`` and
+    ``unapplied`` are what the source shows about its protection.
+    """
+
+    url: str
+    where: str  # "shop/orders.py:12"
+    checks: list[str] = field(default_factory=list)
+    unapplied: list[str] = field(default_factory=list)
+    held_back: str = ""  # why it is not requested with an account's session
+
+    def protection(self) -> str:
+        """What the source says, as a clause for the plan and the report."""
+        seen = f"check seen: {', '.join(self.checks)}" if self.checks else "no check recognised"
+        if self.unapplied:
+            seen += f"; {', '.join(self.unapplied)} is above the route, so Flask does not apply it"
+        return seen
+
+
+@dataclass
 class CrawlResult:
     pages: list[str] = field(default_factory=list)  # URLs actually fetched (2xx-or-not)
     links: list[str] = field(default_factory=list)  # distinct in-scope links found
@@ -182,6 +204,7 @@ class CrawlResult:
     source_only: list[str] = field(default_factory=list)  # "GET /x (file:line)"
     source_skipped: list[str] = field(default_factory=list)
     live_only: list[str] = field(default_factory=list)  # paths no route explains
+    source_pages: list[SourcePage] = field(default_factory=list)
     # GraphQL endpoints named in the RoE (v0.5), and those that could not be read.
     graphql: list[GraphqlSchema] = field(default_factory=list)
     graphql_notes: list[str] = field(default_factory=list)

@@ -206,6 +206,10 @@ not be read or was not tested.
 - Routes whose path, handler or input name suggests a change of data (`delete`,
   `reset`, `logout`, ...) are left out. That check only looks at names, and **a
   `POST` can create data**, so list what must not be called under `denied_paths`.
+- Paratz also looks for a login or role check on each `GET` route: decorators,
+  `before_request` functions, tests in the handler. Routes without one are listed as
+  *no check recognised*. That is not a finding, since many pages are public. If one
+  is not, cover it with `access_rules` (next section), and Paratz tests it.
 - An application served below a path (`https://host/shop/`) is not supported yet:
   its routes are looked for at the root of the host.
 
@@ -249,9 +253,11 @@ account, and `access_rules`:
 The first matching rule wins, separately for `roles` (with its
 `restricted_text`) and `all_objects`. Paths match like
 `denied_paths`, and a rule never widens the scope. The pages tested are the ones
-a rule names exactly, the `GET` operations of an imported API specification, and
-the target URL. **They are requested with the allowed account's session too**, so
-put any `GET` that changes something under `denied_paths`. Links found by the
+a rule names exactly, the `GET` operations of an imported API specification, the
+`GET` routes of the source code, and the target URL. **They are requested with the
+allowed account's session too**, so put any `GET` that changes something under
+`denied_paths`. A route from the source is held back if its code appears to change
+data, but that check works on names and cannot see everything. Links found by the
 crawler are not requested with that session.
 
 The report shows one row per page and role: *escalation proven*, *denied*, *not
@@ -451,7 +457,7 @@ market, legal, and the merge matrix). Start with
 ## Code layout
 
 ```
-src/paratz/        core package (coordinator, scope, roe, findings, sarif, audit, http, openapi, source, whitebox, graphql, ci)
+src/paratz/        core package (coordinator, scope, roe, findings, sarif, audit, http, openapi, source, guards, whitebox, graphql, ci)
   llm/             model-agnostic provider interface: per-task routing (head vs
                    workers), LiteLLM backend, offline stub, config/env builder
   sandbox/         isolated tool execution (+ safe no-op)

@@ -35,9 +35,16 @@ def _source_lines(result: RunResult) -> list[str]:
         *listing(
             "Only in the source",
             "Nothing the crawl or a specification showed leads here. That does not prove "
-            "that the route is deployed. A route without inputs was not requested: to check "
-            "who may read it, name it in `access_rules`.",
+            "that the route is deployed. A route without inputs is requested only if an entry "
+            "in `access_rules` covers it.",
             result.source_only,
+        ),
+        *listing(
+            "No login or role check recognised",
+            "These are not findings: many pages are meant to be public, and a check can be "
+            "written in a way Paratz does not recognise. If a page is not meant for everyone, "
+            "add it to `access_rules` and scan again to test it.",
+            result.source_unchecked,
         ),
         *listing(
             "Only in the live application",

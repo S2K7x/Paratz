@@ -28,6 +28,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .guards import GuardReader, check_in
+
 MAX_FILES = 2_000
 MAX_FILE_BYTES = 2_000_000
 MAX_ROUTES = 1_000
@@ -81,6 +83,11 @@ class SourceRoute:
     pattern: re.Pattern[str]
     path_schemas: dict[str, dict[str, Any]] = field(default_factory=dict)
     inputs: list[SourceInput] = field(default_factory=list)
+    # What looks like a login or role check, a check Flask does not apply, and why
+    # a GET may change data (see :mod:`paratz.guards`). Hints, not evidence.
+    checks: list[str] = field(default_factory=list)
+    unapplied: list[str] = field(default_factory=list)
+    writes: str = ""
 
     @property
     def specificity(self) -> tuple[bool, ...]:
@@ -176,6 +183,8 @@ class _Reader:
         self.modules: dict[tuple[str, ...], _Module] = {}
         # blueprint -> (parent application or blueprint, prefix given there)
         self.registered: dict[_Blueprint, list[tuple[Any, str | None]]] = {}
+        self.hooks: dict[Any, list[str]] = {}  # checks made before each request
+        self.guards = GuardReader(self._function, self.text)
 
     def note(self, text: str) -> None:
         if text not in self.out.notes:
@@ -340,6 +349,10 @@ class _Reader:
             return _App()
         return None
 
+    def _function(self, node: ast.expr | None, module: _Module) -> _Function | None:
+        found = self.resolve(node, module)
+        return found if isinstance(found, _Function) else None
+
     def text(self, node: ast.expr | None, module: _Module, depth: int = 0) -> str | None:
         """A string known without running anything, else ``None``."""
         if depth > MAX_DEPTH:
@@ -369,6 +382,11 @@ class _Reader:
             for node in ast.walk(module.tree):
                 if isinstance(node, ast.Call):
                     self._registration(node, module)
+                    if node.args:
+                        self._hook(node.func, node.args[0], module)
+                elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    for decorator in node.decorator_list:
+                        self._hook(decorator, ast.Name(node.name), module)
         for module in self.modules.values():
             for node in ast.walk(module.tree):
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -398,6 +416,26 @@ class _Reader:
             self.note(f"{module.at(node)}: where this blueprint is mounted could not be read")
             return
         self.registered.setdefault(blueprint, []).append((parent, text))
+
+    def _hook(self, target: ast.expr, function: ast.expr, module: _Module) -> None:
+        """``@app.before_request`` or ``app.before_request(function)``."""
+        if not isinstance(target, ast.Attribute):
+            return
+        if target.attr not in ("before_request", "before_app_request"):
+            return
+        # An owner that cannot be traced may be the application.
+        everywhere = target.attr == "before_app_request"
+        owner = _App() if everywhere else self.owner(target.value, module) or _App()
+        if check := self.guards.hook(function, module):
+            self.hooks.setdefault(owner, []).append(check)
+
+    def _hook_checks(self, owner: Any, depth: int = 0) -> list[str]:
+        """Checks that run before every request to an application or blueprint."""
+        found = list(self.hooks.get(owner, []))
+        if not isinstance(owner, _App) and depth <= MAX_DEPTH:
+            for parent in dict.fromkeys(p for p, _ in self.registered.get(owner, [])):
+                found += self._hook_checks(parent, depth + 1)
+        return list(dict.fromkeys(found))
 
     def _prefixes(self, owner: Any, depth: int = 0) -> list[str | None]:
         """Every prefix the routes of an application or blueprint are served under."""
@@ -430,7 +468,12 @@ class _Reader:
             return
         rule = decorator.args[0] if decorator.args else _keyword(decorator, "rule")
         methods = ["GET"] if kind == "route" else [kind.upper()]
-        self._add(decorator, module, owner, rule, methods, _Function(node, module))
+        # Flask registers the function as it is at this line: decorators below the
+        # route are applied to it, those above it are not.
+        position = node.decorator_list.index(decorator)
+        above, below = node.decorator_list[:position], node.decorator_list[position + 1 :]
+        function = _Function(node, module)
+        self._add(decorator, module, owner, rule, methods, function, below, above)
 
     def _url_rule(self, node: ast.Call, module: _Module) -> None:
         assert isinstance(node.func, ast.Attribute)
@@ -444,7 +487,8 @@ class _Reader:
             self.note(f"{module.at(node)}: the handler of this route could not be read")
             return
         rule = node.args[0] if node.args else _keyword(node, "rule")
-        self._add(node, module, owner, rule, ["GET"], function)
+        applied = function.node.decorator_list
+        self._add(node, module, owner, rule, ["GET"], function, applied, [])
 
     def _add(
         self,
@@ -454,6 +498,8 @@ class _Reader:
         rule_node: ast.expr | None,
         methods: list[str],
         function: _Function,
+        applied: list[ast.expr],
+        unapplied: list[ast.expr],
     ) -> None:
         where = module.at(call)
         rule = self.text(rule_node, module)
@@ -475,6 +521,14 @@ class _Reader:
                 if known
                 else f"{where}: its blueprint is not registered anywhere Paratz can read"
             )
+        # Its names mean what they mean where the handler is defined.
+        home = function.module
+        checks = [c for d in applied if (c := self.guards.decorator(d, home))]
+        checks += self._hook_checks(owner)
+        if own := check_in(function.node.body):
+            checks.append(f"the handler {own}")
+        lost = [c for d in unapplied if (c := self.guards.decorator(d, home))]
+        writes = self.guards.writes(function)
         for prefix in prefixes:
             full = rule if prefix is None else _join(prefix, rule) if rule else prefix
             parsed = _parse_rule(full)
@@ -495,6 +549,9 @@ class _Reader:
                     pattern=pattern,
                     path_schemas=schemas,
                     inputs=_inputs(function),
+                    checks=checks,
+                    unapplied=lost,
+                    writes=writes,
                 )
             )
 

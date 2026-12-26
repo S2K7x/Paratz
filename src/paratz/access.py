@@ -4,8 +4,9 @@ Built from the operator's declarations only: the ``role`` of each account and
 the ``access_rules`` of the rules of engagement. The reviewed plan and the
 coordinator both use these functions, so they cannot disagree.
 
-Endpoints come from three places the operator chose: pages a rule names
-literally, the ``GET`` operations of an imported API specification, and the
+Endpoints come from four places the operator chose: pages a rule names
+literally, the ``GET`` operations of an imported API specification, the ``GET``
+routes of a source tree whose handler shows no sign of changing data, and the
 target URL. Pages the crawler found are deliberately **not** used. The crawl is
 anonymous, and a link such as ``/admin/users/delete?id=3`` must never be
 followed with an administrator's session.
@@ -18,7 +19,7 @@ from urllib.parse import quote, urldefrag, urlsplit
 
 from .agents.access import AccessProbe
 from .agents.idor import IdorProbe
-from .discovery import CrawlResult
+from .discovery import CrawlResult, SourcePage
 from .roe import ANONYMOUS, AccessRule, Account, RulesOfEngagement
 
 
@@ -37,6 +38,8 @@ class AccessPlan:
     probes: list[AccessProbe] = field(default_factory=list)
     # Rules or endpoints that could not be turned into a test, and why.
     notes: list[str] = field(default_factory=list)
+    # What the source code says about a tested page, by URL.
+    source: dict[str, SourcePage] = field(default_factory=dict)
 
 
 def access_test_id(probe: AccessProbe) -> str:
@@ -63,6 +66,16 @@ def access_plan(
     origin = f"{parts.scheme}://{parts.netloc}"
     urls = [origin + quote(r.path, safe="/%:@!$&'()+,;=~") for r in rules if r.is_literal]
     urls += [*(crawl.declared_gets if crawl is not None else []), urldefrag(target)[0]]
+
+    pages = crawl.source_pages if crawl is not None else []
+    plan.source = {p.url: p for p in pages}
+    for page in pages:
+        if page.url in urls or not any(r.covers(page.url) for r in rules):
+            continue
+        if page.held_back:
+            plan.notes.append(f"GET {page.url} ({page.where}): not requested, {page.held_back}")
+        else:
+            urls.append(page.url)
 
     by_role: dict[str, Account] = {}
     for account in accounts:
@@ -107,6 +120,26 @@ def access_plan(
                 "in 'access_rules' or import an API specification"
             )
     return plan
+
+
+def unchecked_pages(roe: RulesOfEngagement, crawl: CrawlResult | None) -> list[str]:
+    """``GET`` routes without a recognised check that no access rule decides on.
+
+    Suggestions for the operator, who alone knows whether a page is public. A
+    decorator that Flask does not apply is a stronger sign, so those come first.
+    """
+    rules = [r for r in roe.access_rules if r.roles is not None]
+    pages = [
+        p
+        for p in (crawl.source_pages if crawl is not None else [])
+        if not p.checks and not any(r.covers(p.url) for r in rules)
+    ]
+    pages.sort(key=lambda p: not p.unapplied)
+    return [
+        f"GET {urlsplit(p.url).path or '/'} ({p.where})"
+        + (f": {p.protection()}" if p.unapplied else "")
+        for p in pages
+    ]
 
 
 def _object_policy(probe: IdorProbe, rules: list[AccessRule]) -> bool | None:

@@ -497,6 +497,11 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             f"only in the source: {len(result.source_only)}  "
             f"inputs added: {result.source_points}  not tested: {len(result.source_skipped)}"
         )
+        if result.source_unchecked:
+            print(
+                f"  pages without a recognised login or role check: "
+                f"{len(result.source_unchecked)} (see the report; not findings)"
+            )
     print(f"  injection points tested: {result.injection_points_tested}")
     if result.access_cells or result.access_notes:
         proven = sum(1 for c in result.access_cells if c.outcome == "escalation proven")

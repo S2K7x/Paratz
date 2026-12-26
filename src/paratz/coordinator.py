@@ -28,6 +28,7 @@ from .access import (
     access_test_id,
     idor_notes,
     permitted_idor_probes,
+    unchecked_pages,
 )
 from .agents.access import AccessAgent, AccessProbe
 from .agents.base import AgentContext
@@ -138,6 +139,9 @@ class RunResult:
     source_only: list[str] = field(default_factory=list)
     source_skipped: list[str] = field(default_factory=list)
     live_only: list[str] = field(default_factory=list)
+    # GET routes in which no login or role check was recognised and that no access
+    # rule covers: suggestions for the operator, not findings.
+    source_unchecked: list[str] = field(default_factory=list)
     # Sessions (v0.4): accounts Paratz logged in itself (scripted login) and
     # how many times an expired session was refreshed by logging in again.
     accounts_logged_in: int = 0
@@ -1058,6 +1062,11 @@ class Coordinator:
             proven = guarded(detect_access, "access", access_probe.url, access_probe.actor.role)
             if proven:
                 cell.outcome, cell.detail = "escalation proven", ""
+                if (page := matrix.source.get(access_probe.url)) is not None:
+                    for finding in proven:
+                        finding.description += (
+                            f" In the source, the route is at {page.where} ({page.protection()})."
+                        )
             findings.extend(proven)
 
         # GraphQL: one account's object asked for by another, and restricted
@@ -1367,6 +1376,7 @@ class Coordinator:
             source_only=list(crawl.source_only) if crawl is not None else [],
             source_skipped=list(crawl.source_skipped) if crawl is not None else [],
             live_only=list(crawl.live_only) if crawl is not None else [],
+            source_unchecked=unchecked_pages(self.roe, crawl),
             accounts_logged_in=logged_in,
             session_refreshes=refreshes,
             errors=errors,

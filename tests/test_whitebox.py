@@ -152,9 +152,9 @@ class TestScanWithSource(_Tmp):
         self.assertEqual(len(result.errors), 1)
         self.assertIn("gone", result.errors[0])
 
-    def test_source_routes_are_not_requested_with_a_privileged_session(self):
+    def test_source_routes_need_a_covering_rule_for_a_privileged_session(self):
         accounts = [{**ACCOUNTS[0], "role": "admin"}, {**ACCOUNTS[1], "role": "user"}]
-        rules = [{"path": "/admin/*", "roles": ["admin"]}]
+        rules = [{"path": "/elsewhere/*", "roles": ["admin"]}]
         seen: list[tuple[str, str]] = []
         roe = self.roe(source_dirs=[str(SHOP)], accounts=accounts, access_rules=rules)
         result = self.scan(roe, seen)

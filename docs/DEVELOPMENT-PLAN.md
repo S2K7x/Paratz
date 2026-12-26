@@ -83,7 +83,7 @@ Small increments, each runnable. Order:
 | **v0.4** [done] | **Discovery & sessions**: crawler (links, forms — **done**; JS routes, captured XHR/fetch calls via the headless browser — **done**); request bodies (form — **done** for SQLi, IDOR and XSS; JSON — **done** for SQLi and IDOR; JSON is not an XSS surface) and path segments (**done** for SQLi, IDOR and XSS) become test inputs for SQLi/XSS/IDOR; scripted login per account (form or JSON, cookie or bearer token) with session refresh — **done**; the threat-model plan covers the new inputs (opt-in read-only discovery crawl at plan time; logins are plan rows) — **done** | Strix, Shannon, RunSybil |
 | **v0.5** [done] | **API engine**: OpenAPI/Swagger import — **done**; authorization matrix of N roles × endpoints, proven by a differential validator — horizontal BOLA/IDOR and vertical privilege escalation — **done for `GET`**, including `anonymous` as a tested role; IDOR through discovered query parameters — **done**; mass assignment — **done for `PATCH`**; GraphQL (introspection, per-field/per-object authorization) — **done for queries** | Escape, RunSybil, XBOW |
 | **v0.6** [done] | GitHub Action, severity gate — **done** (no XSS in the action yet); fix re-test by replaying the PoC (regression: a fixed finding is re-checked on every later scan that is given its proof file) — **done** | Shannon, Strix, Cantina |
-| v0.7 | White-box: source analysis + reconciliation with live — **routes and inputs done for Flask** (e.g. a mapped `/api/users/{id}` is traced to its controller, a missing authorization check becomes a test the validator proves) | Shannon, Aikido |
+| v0.7 | White-box: source analysis + reconciliation with live — **routes, inputs and access checks done for Flask** (e.g. a mapped `/api/users/{id}` is traced to its controller, a missing authorization check becomes a test the validator proves) | Shannon, Aikido |
 | v0.8 | Advanced auth (TOTP/OTP/SSO), memory across runs (endpoints, stack, roles, what was tested) | RunSybil, PentAGI |
 
 **Tool-execution guardrails — gated on the first shell tool, not on a version.**
@@ -362,11 +362,17 @@ adds the inputs that neither the crawl nor a specification showed. The report
 lists routes only in the source and live paths no route explains. What cannot be
 read for certain (computed paths, class-based views, unregistered blueprints) is
 listed, never guessed.
+Second slice shipped: **login and role checks** (`guards.py`). `GET` routes under an
+access rule join the authorization matrix, and the role differential proves a missing
+or wrong check. Routes without a recognised check that no rule covers are suggested
+to the operator. A route that appears to change data is held back.
 
 Known limits: (a) Flask only; (b) an application served below a path is not
 found; (c) inputs read in a helper function, or under a computed name, are missed;
-(d) source routes do not reach the authorization matrix yet, so a route without
-inputs is listed but not requested; (e) the state-changing filter looks at names.
+(d) checks and changes of data are recognised by name, so a method such as
+`service.refresh()` that writes is not seen; (e) checks on `POST` routes are not
+tested; (f) a route with a text variable is requested with a sample value, which
+usually ends as *not concluded*.
 
 ## Phase 7 — Tests & benchmark bench (continuous from v0.2)
 Unit/integration tests; engine bench (vulnerable lab + 104 XBOW challenges, then
@@ -413,10 +419,10 @@ Announce end of support, final release, archive the repo, point to alternatives.
 1. **Phase 2, step 1**: baseline — scan Juice Shop and crAPI with Paratz v0.3
    and v0.4, write `research/09-baseline.md` with the Phase 7 metrics. Needs
    Docker and a lab network, so it cannot run in the automated daily build.
-2. **Phase 6, v0.7, slice 2**: missing authorization checks. Read which Flask
-   routes carry a login or role check (decorators, `before_request`) and which do
-   not, and propose the unprotected ones as access tests that the role
-   differential proves. The operator still declares the intended policy.
+2. **Phase 6, v0.7, slice 3**: point a proven finding to the code. Name the file
+   and line of the route in every finding class and in the SARIF location, so code
+   scanning can show it in the source. Then decide whether v0.7 is complete (0.7.0)
+   or a second framework comes first.
 
 Phase 2, step 2 (Strix, Shannon, PentAGI side by side) follows, then confirm
 D4–D7.

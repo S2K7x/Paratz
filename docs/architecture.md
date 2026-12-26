@@ -61,8 +61,11 @@ Rationale and sources are in `research/03-architecture-and-techniques.md` and
   for certain. `whitebox.py` compares them with the crawl and the specifications
   and adds only unknown inputs, as `DeclaredPoint`s, using a live URL of the route
   as the baseline if there is one. The source is a hint about where to look; the
-  validators still prove every finding live. Source routes are not given to the
-  authorization matrix yet, which would request them with a privileged session.
+  validators still prove every finding live. `guards.py` reads which check protects
+  a route and whether a `GET` appears to change data. `GET` routes become
+  `SourcePage`s; `access.py` adds those an access rule covers to the authorization
+  matrix, unless they are held back. A recognised check never stops a test (it may be
+  the wrong one), and a missing one is only a suggestion.
 - **Authorization matrix** (`access.py`, v0.5): turns account roles and the RoE's
   `access_rules` into (page, role) checks for `AccessAgent` / `AccessValidator`,
   and drops IDOR probes the declared policy allows. A rule with a

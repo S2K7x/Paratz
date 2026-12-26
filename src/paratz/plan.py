@@ -25,7 +25,13 @@ import json
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from .access import access_plan, access_test_id, idor_notes, permitted_idor_probes
+from .access import (
+    access_plan,
+    access_test_id,
+    idor_notes,
+    permitted_idor_probes,
+    unchecked_pages,
+)
 from .audit import AuditLog
 from .browser.base import BrowserProbe
 from .coordinator import (
@@ -59,6 +65,8 @@ __all__ = [
     "selectable_ids",
     "test_id",
 ]
+
+MAX_SUGGESTED = 10  # unprotected pages named in one plan row
 
 _WHERE = {
     "query": "a query parameter of a discovered link, GET form or API operation",
@@ -381,7 +389,12 @@ def build_plan(
                     if cell.is_anonymous
                     else f"'{cell.actor.name}' requests it"
                 )
-                + f", compared with '{cell.privileged.name}' (role '{cell.privileged.role}').",
+                + f", compared with '{cell.privileged.name}' (role '{cell.privileged.role}')."
+                + (
+                    f" Source code: {matrix.source[cell.url].protection()}."
+                    if cell.url in matrix.source
+                    else ""
+                ),
                 available=exploit,
                 note=off_note,
                 location="page",
@@ -397,6 +410,22 @@ def build_plan(
                 why=note,
                 available=False,
                 note="cannot be tested as declared",
+            )
+        )
+    if unchecked := unchecked_pages(roe, discovery):
+        more = len(unchecked) - MAX_SUGGESTED
+        plan.append(
+            item(
+                "access",
+                id=None,
+                url=target,
+                param=None,
+                why=f"The source code shows no login or role check on {len(unchecked)} page(s): "
+                + "; ".join(unchecked[:MAX_SUGGESTED])
+                + (f"; and {more} more" if more > 0 else "")
+                + ". Only you know which of them are meant to be public.",
+                available=False,
+                note="add an 'access_rules' entry to test a page",
             )
         )
 
